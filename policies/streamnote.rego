@@ -55,8 +55,8 @@ deny contains msg if {
 igv := 1.18
 
 limite_mensual := {
-	"dev": 10, # el presupuesto streamnote-mensual
-	"qa": 10,
+	"dev": 15, # el presupuesto de 10 avisa antes; esto frena errores grandes
+	"qa": 15,
 	"prod": 400, # la estimación de uso-prod da ~340 con IGV
 }
 
