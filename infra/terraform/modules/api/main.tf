@@ -47,6 +47,18 @@ variable "web_origins" {
   type = list(string)
 }
 
+variable "jwt_issuer" {
+  description = "Emisor de los tokens de Cognito. Vacío = sin authorizer (auth_mode local)"
+  type        = string
+  default     = ""
+}
+
+variable "jwt_audience" {
+  description = "Client ID de Cognito que acepta el authorizer"
+  type        = list(string)
+  default     = []
+}
+
 variable "ffmpeg_layer_arn" {
   description = "Capa de Lambda con ffmpeg/ffprobe en /opt/bin, para media-jobs"
   type        = string
@@ -238,12 +250,33 @@ resource "aws_apigatewayv2_integration" "http" {
   payload_format_version = "2.0"
 }
 
+# Authorizer de Cognito: API Gateway revisa el token antes de llamar a la Lambda.
+# Un pedido sin token válido recibe 401 y no gasta una ejecución de Lambda.
+resource "aws_apigatewayv2_authorizer" "cognito" {
+  count            = var.jwt_issuer == "" ? 0 : 1
+  api_id           = aws_apigatewayv2_api.http.id
+  name             = "${var.prefix}-cognito"
+  authorizer_type  = "JWT"
+  identity_sources = ["$request.header.Authorization"]
+  jwt_configuration {
+    issuer   = var.jwt_issuer
+    audience = var.jwt_audience
+  }
+}
+
+locals {
+  # Rutas sin token de Cognito: el inicio de sesión local y las internas (que piden su propio secreto)
+  rutas_publicas = ["ANY /auth/{proxy+}", "ANY /internal/{proxy+}"]
+}
+
 resource "aws_apigatewayv2_route" "this" {
-  #checkov:skip=CKV_AWS_309:Cada Lambda valida el token en las rutas que lo piden; el authorizer de Cognito en API Gateway es fase 2.
-  for_each  = local.rutas
-  api_id    = aws_apigatewayv2_api.http.id
-  route_key = each.key
-  target    = "integrations/${aws_apigatewayv2_integration.http[each.value].id}"
+  #checkov:skip=CKV_AWS_309:Todas las rutas usan el authorizer de Cognito, salvo /auth (inicio de sesión) e /internal (secreto propio).
+  for_each           = local.rutas
+  api_id             = aws_apigatewayv2_api.http.id
+  route_key          = each.key
+  target             = "integrations/${aws_apigatewayv2_integration.http[each.value].id}"
+  authorization_type = var.jwt_issuer == "" || contains(local.rutas_publicas, each.key) ? "NONE" : "JWT"
+  authorizer_id      = var.jwt_issuer == "" || contains(local.rutas_publicas, each.key) ? null : aws_apigatewayv2_authorizer.cognito[0].id
 }
 
 # Logs de acceso de la API: quién llamó, a qué ruta y qué respondió

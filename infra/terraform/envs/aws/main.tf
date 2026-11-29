@@ -304,6 +304,8 @@ module "api" {
   scheduler_role_arn = aws_iam_role.scheduler.arn
   web_origins        = [module.web.url]
   ffmpeg_layer_arn   = var.ffmpeg_layer_arn
+  jwt_issuer         = var.auth_mode == "cognito" ? "https://${aws_cognito_user_pool.this.endpoint}" : ""
+  jwt_audience       = [aws_cognito_user_pool_client.web.id]
 
   environment = {
     STAGE                   = var.stage
