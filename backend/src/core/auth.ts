@@ -1,7 +1,7 @@
 // Autenticación.
 // Local: /auth/dev-login emite un JWT HS256 (simula el inicio de sesión con Google de Cognito).
 // AWS:   el JWT lo emite Cognito y cada Lambda lo valida aquí, contra su JWKS.
-//        API Gateway todavía no tiene un autorizador que lo revise antes.
+//        API Gateway lo revisa antes (authorizer JWT) y la Lambda lo vuelve a validar
 import { SignJWT, jwtVerify, createRemoteJWKSet, type JWTPayload } from 'jose';
 import type { Config } from '../config.js';
 import type { Db } from './db.js';
