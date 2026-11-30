@@ -385,6 +385,10 @@ output "api_url" {
   value = module.api.api_url
 }
 
+output "ws_url" {
+  value = module.api.ws_url
+}
+
 output "web_url" {
   value = module.web.url
 }

@@ -124,6 +124,9 @@ locals {
     vapid = length(var.vapid_parameter_arns) == 0 ? [] : [
       { Effect = "Allow", Action = "ssm:GetParameter", Resource = var.vapid_parameter_arns },
     ]
+    websocket = [
+      { Effect = "Allow", Action = "execute-api:ManageConnections", Resource = "${aws_apigatewayv2_api.ws.execution_arn}/*" },
+    ]
     grabaciones = [
       { Effect = "Allow", Action = ["s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:PutObjectTagging"], Resource = "${var.bucket_arn}/*" },
     ]
@@ -132,9 +135,9 @@ locals {
   functions = {
     identidad      = { timeout = 15, memory = 512, permisos = ["db"] }
     comunidades    = { timeout = 15, memory = 512, permisos = ["db", "eventos"] }
-    notas          = { timeout = 30, memory = 512, permisos = ["db", "eventos", "cola_notas"] }
+    notas          = { timeout = 30, memory = 512, permisos = ["db", "eventos", "cola_notas", "social", "websocket"] }
     tareas         = { timeout = 15, memory = 512, permisos = ["db", "recordatorios"] }
-    notificaciones = { timeout = 20, memory = 512, permisos = ["db", "eventos", "cola_eventos", "recordatorios", "notificaciones", "social", "vapid"] }
+    notificaciones = { timeout = 20, memory = 512, permisos = ["db", "eventos", "cola_eventos", "recordatorios", "notificaciones", "social", "vapid", "websocket"] }
     streaming      = { timeout = 300, memory = 2048, permisos = ["db", "eventos", "cola_media", "recordatorios", "grabaciones"] }
   }
 
@@ -232,7 +235,11 @@ resource "aws_lambda_function" "this" {
   depends_on       = [aws_cloudwatch_log_group.lambda] # el grupo existe antes de que la Lambda escriba
 
   environment {
-    variables = merge(var.environment, each.key == "streaming" ? { PATH = "/opt/bin:/usr/local/bin:/usr/bin:/bin" } : {})
+    variables = merge(
+      var.environment,
+      { WS_ENDPOINT = "${replace(aws_apigatewayv2_api.ws.api_endpoint, "wss://", "https://")}/${var.prefix}" },
+      each.key == "streaming" ? { PATH = "/opt/bin:/usr/local/bin:/usr/bin:/bin" } : {},
+    )
   }
 
   reserved_concurrent_executions = local.topes[each.key] # ver local.topes
@@ -330,6 +337,48 @@ resource "aws_lambda_permission" "apigw" {
   source_arn    = "${aws_apigatewayv2_api.http.execution_arn}/*/*"
 }
 
+# ---------- WebSocket: tiempo real (avisos y notas en vivo) ----------
+resource "aws_apigatewayv2_api" "ws" {
+  name                       = "${var.prefix}-ws"
+  protocol_type              = "WEBSOCKET"
+  route_selection_expression = "$request.body.type"
+}
+
+resource "aws_apigatewayv2_integration" "ws" {
+  api_id           = aws_apigatewayv2_api.ws.id
+  integration_type = "AWS_PROXY"
+  integration_uri  = aws_lambda_function.this["notas"].invoke_arn
+}
+
+resource "aws_apigatewayv2_route" "ws" {
+  #checkov:skip=CKV_AWS_309:Las API WebSocket validan el token en la Lambda durante $connect.
+  for_each  = toset(["$connect", "$disconnect", "$default"])
+  api_id    = aws_apigatewayv2_api.ws.id
+  route_key = each.key
+  target    = "integrations/${aws_apigatewayv2_integration.ws.id}"
+}
+
+resource "aws_apigatewayv2_stage" "ws" {
+  #checkov:skip=CKV2_AWS_51:Los navegadores no presentan certificado de cliente; cada conexión valida su token.
+  #checkov:skip=CKV_AWS_76:Los logs de cada conexión quedan en la Lambda notas.
+  api_id      = aws_apigatewayv2_api.ws.id
+  name        = var.prefix
+  auto_deploy = true
+
+  default_route_settings {
+    throttling_burst_limit = 100
+    throttling_rate_limit  = 50
+  }
+}
+
+resource "aws_lambda_permission" "ws" {
+  statement_id  = "AllowApiGatewayWebSocket"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.this["notas"].function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.ws.execution_arn}/*/*"
+}
+
 output "api_url" {
   value = aws_apigatewayv2_api.http.api_endpoint
 }
@@ -341,4 +390,8 @@ output "api_id" {
 # Nombre de cada Lambda, para sus alarmas (módulo monitoring)
 output "function_names" {
   value = { for k, f in aws_lambda_function.this : k => f.function_name }
+}
+
+output "ws_url" {
+  value = aws_apigatewayv2_stage.ws.invoke_url
 }

@@ -109,6 +109,7 @@ jobs:
           terraform apply -input=false tfplan
           {
             echo "API_URL=$(terraform output -raw api_url)"
+            echo "WS_URL=$(terraform output -raw ws_url)"
             echo "WEB_URL=$(terraform output -raw web_url)"
             echo "WEB_BUCKET=$(terraform output -raw web_bucket)"
             echo "CF_ID=$(terraform output -raw cloudfront_id)"
@@ -130,6 +131,7 @@ jobs:
         working-directory: web
         env:
           VITE_API_URL: ${{ env.API_URL }}
+          VITE_WS_URL: ${{ env.WS_URL }}
           VITE_AUTH_MODE: ${{ env.AUTH_MODE }}
           VITE_COGNITO_DOMAIN: ${{ env.COGNITO_DOMAIN }}
           VITE_COGNITO_CLIENT_ID: ${{ env.COGNITO_CLIENT_ID }}
