@@ -145,6 +145,15 @@ async function readAccess(db: Db, note: NoteRow, userId: string): Promise<'edit'
   return null;
 }
 
+/** Reutilizada por WebSocket: una nota en vivo respeta exactamente los permisos de lectura HTTP. */
+export async function canReadNote(db: Db, noteId: string, userId: string): Promise<boolean> {
+  try {
+    return !!(await readAccess(db, await loadNote(db, noteId), userId));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Inserta los módulos con su acomodo. Los que llegan sin acomodo van al final, a ancho completo,
  * apilados en el orden en que llegaron. `position` es el orden de lectura: (y, x), y a igualdad,

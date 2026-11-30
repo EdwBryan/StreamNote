@@ -9,6 +9,7 @@ import { execute, matchRoute } from '../app/router.js';
 import { applyNoteWrite } from '../domains/notes.js';
 import { handleDomainEvent } from '../domains/notifications.js';
 import { processRecording } from '../domains/streams.js';
+import { alConectar, alDesconectar, alRecibir } from '../domains/live.js';
 import { eachRecord, type SqsEvent } from '../core/lote.js';
 
 // Tipos mínimos para no depender de @types/aws-lambda
@@ -19,6 +20,12 @@ interface HttpEvent {
   body?: string;
   isBase64Encoded?: boolean;
   requestContext: { http: { method: string }; stage?: string };
+}
+
+interface WsEvent {
+  requestContext: { routeKey: string; connectionId: string; eventType: 'CONNECT' | 'DISCONNECT' | 'MESSAGE' };
+  queryStringParameters?: Record<string, string>;
+  body?: string;
 }
 
 // Se crean una vez por contenedor de Lambda y se reutilizan entre invocaciones
@@ -49,7 +56,20 @@ export const domainEvents = (event: SqsEvent) => eachRecord(event, (e) => handle
 export const mediaJobs = (event: SqsEvent) => eachRecord(event, (j) => processRecording(deps, j.streamId));
 
 // Entrada única de las Lambdas por dominio: si el evento viene de una cola, la cola decide qué hacer
-export async function handler(event: HttpEvent | SqsEvent) {
+export async function ws(event: WsEvent) {
+  const { eventType, connectionId } = event.requestContext;
+  if (eventType === 'CONNECT') return { statusCode: await alConectar(deps, connectionId, event.queryStringParameters?.token) };
+  if (eventType === 'DISCONNECT') await alDesconectar(deps, connectionId);
+  else await alRecibir(deps, connectionId, event.body ?? '');
+  return { statusCode: 200 };
+}
+
+function isWsEvent(event: HttpEvent | WsEvent | SqsEvent): event is WsEvent {
+  return 'requestContext' in event && 'connectionId' in event.requestContext;
+}
+
+export async function handler(event: HttpEvent | WsEvent | SqsEvent) {
+  if (isWsEvent(event)) return ws(event);
   if (!('Records' in event)) return http(event);
   const queue = event.Records[0]?.eventSourceARN ?? '';
   if (queue.endsWith('-note-writes')) return noteWrites(event);
