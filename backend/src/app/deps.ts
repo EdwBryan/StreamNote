@@ -4,7 +4,7 @@ import { loadConfig, type Config } from '../config.js';
 import { PgDb, DataApiDb, type Db } from '../core/db.js';
 import { Auth } from '../core/auth.js';
 import { Queue, EventBus, Storage, NotificationStore } from '../core/aws.js';
-import { HttpRelay, LocalHub, NoRealtime, type Realtime } from '../core/realtime.js';
+import { HttpRelay, LocalHub, NoRealtime, WebSocketRealtime, type Realtime } from '../core/realtime.js';
 import { PollingScheduler, EventBridgeScheduler, type Scheduler } from '../core/scheduler.js';
 import { MediaMtx, MediaNotConfigured, type MediaServer } from '../core/media.js';
 import { SocialStore } from '../core/social.js';
@@ -34,9 +34,9 @@ export function buildDeps(opts: { realtime: 'hub' | 'relay' }, cfg: Config = loa
           database: cfg.db.database,
         });
 
-  const hub = opts.realtime === 'hub' ? new LocalHub() : undefined;
-  const realtime: Realtime = hub ?? (process.env.REALTIME_MODE === 'none' ? new NoRealtime() : new HttpRelay(cfg));
   const social = new SocialStore(cfg);
+  const hub = opts.realtime === 'hub' ? new LocalHub() : undefined;
+  const realtime: Realtime = hub ?? (process.env.REALTIME_MODE === 'websocket' ? new WebSocketRealtime(cfg, social) : process.env.REALTIME_MODE === 'none' ? new NoRealtime() : new HttpRelay(cfg));
   const push = new PushSender(cfg, social);
 
   return {

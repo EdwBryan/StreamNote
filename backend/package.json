@@ -17,6 +17,7 @@
     "build:lambda": "esbuild src/entrypoints/lambda.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/lambda/index.mjs --external:@aws-sdk/* --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\""
   },
   "dependencies": {
+    "@aws-sdk/client-apigatewaymanagementapi": "^3.1181.0",
     "@aws-sdk/client-dynamodb": "^3.1152.0",
     "@aws-sdk/client-eventbridge": "^3.1152.0",
     "@aws-sdk/client-rds-data": "^3.1152.0",

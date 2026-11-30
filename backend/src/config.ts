@@ -101,6 +101,7 @@ export function loadConfig() {
       // El worker publica eventos en tiempo real a través de la API
       apiInternalUrl: env('API_INTERNAL_URL', 'http://localhost:4000'),
       internalSecret: env('INTERNAL_SECRET', 'internal-dev-secret'),
+      wsEndpoint: process.env.WS_ENDPOINT ?? '',
     },
   };
 }
