@@ -112,7 +112,7 @@ resource "aws_cloudwatch_metric_alarm" "lambda_errores" {
   alarm_actions       = [aws_sns_topic.alertas.arn]
 }
 
-# RNF-09: si ya corren todas las Lambdas que la cuenta permite a la vez, las nuevas se rechazan (throttle).
+# RNF-09: si una Lambda llega a su tope de ejecuciones a la vez, rechaza las nuevas (throttle).
 resource "aws_cloudwatch_metric_alarm" "lambda_throttles" {
   for_each            = var.function_names
   alarm_name          = "${var.prefix}-lambda-${each.key}-throttles"
