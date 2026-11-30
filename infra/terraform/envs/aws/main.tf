@@ -219,8 +219,9 @@ module "notifications" {
 }
 
 module "social" {
-  source = "../../modules/social"
-  prefix = local.prefix
+  source    = "../../modules/social"
+  providers = { aws = aws.notificaciones }
+  prefix    = local.prefix
 }
 
 # Llaves VAPID de Web Push (diagrama: Parameter Store). Solo se crean si el pipeline las recibe.
@@ -326,6 +327,7 @@ resource "aws_iam_role_policy" "scheduler" {
 
 module "api" {
   source             = "../../modules/api"
+  providers          = { aws = aws.api }
   prefix             = local.prefix
   bundle_dir         = "${path.root}/../../../../backend/dist/lambda"
   queue_arns         = module.messaging.queue_arns
