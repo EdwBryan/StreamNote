@@ -205,6 +205,11 @@ module "notifications" {
   prefix    = local.prefix
 }
 
+module "social" {
+  source = "../../modules/social"
+  prefix = local.prefix
+}
+
 module "database" {
   source              = "../../modules/database"
   providers           = { aws = aws.base_de_datos }
@@ -306,7 +311,7 @@ module "api" {
   ffmpeg_layer_arn   = var.ffmpeg_layer_arn
   jwt_issuer         = var.auth_mode == "cognito" ? "https://${aws_cognito_user_pool.this.endpoint}" : ""
   jwt_audience       = [aws_cognito_user_pool_client.web.id]
-
+  social_table_arn = module.social.table_arn
   environment = {
     STAGE                   = var.stage
     AUTH_MODE               = var.auth_mode
@@ -329,6 +334,7 @@ module "api" {
     REALTIME_MODE           = "none"
     EMULATE_S3_LIFECYCLE    = "false"
     WEB_ORIGIN              = module.web.url
+    
   }
 }
 

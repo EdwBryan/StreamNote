@@ -57,6 +57,11 @@ module "notifications" {
   prefix = local.prefix
 }
 
+module "social" {
+  source = "../../modules/social"
+  prefix = local.prefix
+}
+
 output "queue_urls" {
   value = module.messaging.queue_urls
 }
@@ -71,4 +76,8 @@ output "recordings_bucket" {
 
 output "notifications_table" {
   value = module.notifications.table_name
+}
+
+output "social_table" {
+  value = module.social.table_name
 }
