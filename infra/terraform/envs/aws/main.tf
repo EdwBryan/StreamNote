@@ -359,7 +359,7 @@ module "api" {
     SCHEDULER_TARGET_ARN    = module.messaging.queue_arns["domain-events"]
     SCHEDULER_ROLE_ARN      = aws_iam_role.scheduler.arn
     MEDIA_PROVIDER          = "ivs"
-    REALTIME_MODE           = "none"
+    REALTIME_MODE           = "websocket"
     EMULATE_S3_LIFECYCLE    = "false"
     WEB_ORIGIN              = module.web.url
     SOCIAL_TABLE            = module.social.table_name
