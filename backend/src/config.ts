@@ -56,6 +56,17 @@ export function loadConfig() {
       eventBusName: env('EVENT_BUS_NAME', 'streamnote-local-bus'),
       recordingsBucket: env('RECORDINGS_BUCKET', 'streamnote-local-recordings'),
       notificationsTable: env('NOTIFICATIONS_TABLE', 'streamnote-local-notifications'),
+      socialTable: env('SOCIAL_TABLE', 'streamnote-local-social'),
+    },
+
+    push: {
+      // En AWS, nombres de los parámetros de Parameter Store; en local, las llaves directo
+      publicParam: process.env.VAPID_PUBLIC_PARAM ?? '',
+      privateParam: process.env.VAPID_PRIVATE_PARAM ?? '',
+      publicKey: process.env.VAPID_PUBLIC_KEY ?? '',
+      privateKey: process.env.VAPID_PRIVATE_KEY ?? '',
+      // Contacto que exige VAPID: tiene que ser https: o mailto: (web-push rechaza http:)
+      subject: env('PUSH_SUBJECT', 'mailto:streamnote@localhost'),
     },
 
     media: {

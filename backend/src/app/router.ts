@@ -9,8 +9,9 @@ import { noteRoutes } from '../domains/notes.js';
 import { folderRoutes } from '../domains/folders.js';
 import { streamRoutes } from '../domains/streams.js';
 import { notificationRoutes } from '../domains/notifications.js';
+import { pushRoutes } from '../domains/push.js';
 
-export const routes: Route[] = [...identityRoutes, ...communityRoutes, ...noteRoutes, ...folderRoutes, ...streamRoutes, ...notificationRoutes];
+export const routes: Route[] = [...identityRoutes, ...communityRoutes, ...noteRoutes, ...folderRoutes, ...streamRoutes, ...notificationRoutes, ...pushRoutes];
 
 export interface RawRequest {
   params: Record<string, string>;
