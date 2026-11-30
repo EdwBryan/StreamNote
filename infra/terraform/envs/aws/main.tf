@@ -153,6 +153,19 @@ variable "backup_retention_days" {
   default     = 730
 }
 
+variable "vapid_public_key" {
+  description = "Llave pública VAPID de Web Push (secreto VAPID_PUBLIC_KEY de GitHub); vacío = sin Web Push"
+  type        = string
+  default     = ""
+}
+
+variable "vapid_private_key" {
+  description = "Llave privada VAPID de Web Push (secreto VAPID_PRIVATE_KEY de GitHub)"
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
 variable "alert_email" {
   description = "Correo que recibe las alarmas (secreto ALERT_EMAIL de GitHub)"
   type        = string
@@ -208,6 +221,22 @@ module "notifications" {
 module "social" {
   source = "../../modules/social"
   prefix = local.prefix
+}
+
+# Llaves VAPID de Web Push (diagrama: Parameter Store). Solo se crean si el pipeline las recibe.
+resource "aws_ssm_parameter" "vapid_publica" {
+  #checkov:skip=CKV2_AWS_34:Es la llave pública: la recibe cualquier navegador, así que cifrarla no protege nada.
+  count = var.vapid_public_key == "" ? 0 : 1
+  name  = "${local.prefix}-vapid-publica"
+  type  = "String"
+  value = var.vapid_public_key
+}
+resource "aws_ssm_parameter" "vapid_privada" {
+  #checkov:skip=CKV_AWS_337:Cifrada con la llave de AWS (aws/ssm); una llave propia cuesta 1 USD al mes.
+  count = var.vapid_private_key == "" ? 0 : 1
+  name  = "${local.prefix}-vapid-privada"
+  type  = "SecureString"
+  value = var.vapid_private_key
 }
 
 module "database" {
@@ -311,7 +340,7 @@ module "api" {
   ffmpeg_layer_arn   = var.ffmpeg_layer_arn
   jwt_issuer         = var.auth_mode == "cognito" ? "https://${aws_cognito_user_pool.this.endpoint}" : ""
   jwt_audience       = [aws_cognito_user_pool_client.web.id]
-  social_table_arn = module.social.table_arn
+  social_table_arn   = module.social.table_arn
   environment = {
     STAGE                   = var.stage
     AUTH_MODE               = var.auth_mode
@@ -334,7 +363,7 @@ module "api" {
     REALTIME_MODE           = "none"
     EMULATE_S3_LIFECYCLE    = "false"
     WEB_ORIGIN              = module.web.url
-    
+
   }
 }
 
