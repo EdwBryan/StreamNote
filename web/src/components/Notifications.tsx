@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, realtime, relative } from '../api';
+import { activarAvisos } from '../push';
 
 interface Item {
   sk: string;
@@ -17,6 +18,8 @@ export function Notifications() {
   const [items, setItems] = useState<Item[]>([]);
   const [open, setOpen] = useState(false);
   const [toast, setToast] = useState<Item | null>(null);
+  const [pushPermission, setPushPermission] = useState<NotificationPermission>(() => Notification.permission);
+  const [pushError, setPushError] = useState<string | null>(null);
   const navigate = useNavigate();
   const panel = useRef<HTMLDivElement>(null);
 
@@ -63,6 +66,16 @@ export function Notifications() {
     if (i.link) navigate(i.link);
   };
 
+  const activarPush = async () => {
+    try {
+      const activated = await activarAvisos();
+      setPushPermission(Notification.permission);
+      setPushError(activated ? null : 'No activaste los avisos en este navegador.');
+    } catch (e) {
+      setPushError(e instanceof Error ? e.message : 'No se pudieron activar los avisos.');
+    }
+  };
+
   return (
     <div className="notif" ref={panel}>
       <button type="button" className="notif-button" onClick={toggle} aria-expanded={open} aria-label={`Notificaciones${unread ? `, ${unread} sin leer` : ''}`}>
@@ -70,6 +83,12 @@ export function Notifications() {
       </button>
       {open && (
         <div className="notif-panel" role="dialog" aria-label="Notificaciones">
+          {pushPermission !== 'granted' && (
+            <button type="button" onClick={activarPush}>
+              Activar avisos en este navegador
+            </button>
+          )}
+          {pushError && <p className="muted pad">{pushError}</p>}
           {items.length === 0 && <p className="muted pad">Aquí aparecerán los avisos de tus comunidades.</p>}
           <ul>
             {items.map((i) => (
