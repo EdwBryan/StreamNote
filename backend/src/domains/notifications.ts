@@ -23,6 +23,7 @@ export async function notify(deps: Deps, userIds: string[], n: Notice) {
     const item = { userId, sk: `${createdAt}#${id}`, id, createdAt, read: false, ...n };
     await deps.notifications.put(item);
     await deps.realtime.publish({ channel: `user:${userId}`, type: 'notification', data: item }).catch(() => undefined);
+    await deps.push.send(userId, { title: n.title, body: n.body, link: n.link }).catch(() => undefined);
   }
 }
 
