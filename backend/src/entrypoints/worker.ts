@@ -2,7 +2,7 @@
 // las reglas de EventBridge y EventBridge Scheduler.
 import type { Message } from '@aws-sdk/client-sqs';
 import { buildDeps, type Deps } from '../app/deps.js';
-import { applyNoteWrite, type NoteWriteMessage } from '../domains/notes.js';
+import { applyAndAnnounce, type NoteWriteMessage } from '../domains/notes.js';
 import { handleDomainEvent, fireDueReminders } from '../domains/notifications.js';
 import { reconcileStreams, processRecording, expireProvisionalRecordings, RetryLater } from '../domains/streams.js';
 
@@ -54,7 +54,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const { resources, scheduler, recordings } = deps.cfg;
 
 void consume('note-writes', resources.noteWritesQueueUrl, async (msg: NoteWriteMessage) => {
-  const result = await applyNoteWrite(deps, msg);
+  const result = await applyAndAnnounce(deps, msg);
   if (result !== 'applied') log(`[note-writes] nota ${msg.noteId} v${msg.version}: ${result}`);
 }, deps);
 

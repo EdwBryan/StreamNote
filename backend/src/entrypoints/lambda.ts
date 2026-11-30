@@ -6,7 +6,7 @@
 //   mediaJobs     ← SQS media-jobs       (en AWS lo llena la regla "IVS Recording State Change")
 import { buildDeps } from '../app/deps.js';
 import { execute, matchRoute } from '../app/router.js';
-import { applyNoteWrite } from '../domains/notes.js';
+import { applyAndAnnounce } from '../domains/notes.js';
 import { handleDomainEvent } from '../domains/notifications.js';
 import { processRecording } from '../domains/streams.js';
 import { alConectar, alDesconectar, alRecibir } from '../domains/live.js';
@@ -51,7 +51,7 @@ export async function http(event: HttpEvent) {
   return { statusCode: res.status, headers: { 'content-type': 'application/json' }, body: JSON.stringify(res.body) };
 }
 
-export const noteWrites = (event: SqsEvent) => eachRecord(event, (m) => applyNoteWrite(deps, m));
+export const noteWrites = (event: SqsEvent) => eachRecord(event, (m) => applyAndAnnounce(deps, m));
 export const domainEvents = (event: SqsEvent) => eachRecord(event, (e) => handleDomainEvent(deps, e['detail-type'], e.detail));
 export const mediaJobs = (event: SqsEvent) => eachRecord(event, (j) => processRecording(deps, j.streamId));
 

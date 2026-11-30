@@ -473,3 +473,14 @@ export async function applyNoteWrite({ db }: Pick<Deps, 'db'>, msg: NoteWriteMes
     return 'applied';
   });
 }
+
+/** Aplica una escritura y avisa a quienes miran la nota, sin repetir la escritura si el aviso falla. */
+export async function applyAndAnnounce(deps: Pick<Deps, 'db' | 'realtime'>, msg: NoteWriteMessage) {
+  const result = await applyNoteWrite(deps, msg);
+  if (result === 'applied') {
+    await deps.realtime
+      .publish({ channel: `note:${msg.noteId}`, type: 'note.updated', data: { noteId: msg.noteId, version: msg.version } })
+      .catch(() => undefined);
+  }
+  return result;
+}
