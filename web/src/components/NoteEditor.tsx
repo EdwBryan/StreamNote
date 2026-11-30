@@ -21,7 +21,7 @@ import {
   type Layout,
   type LayoutItem,
 } from 'react-grid-layout';
-import { api, type NoteModule, type ModuleType } from '../api';
+import { api, realtime, type NoteModule, type ModuleType } from '../api';
 import {
   GRID_COLS,
   ROW_PX,
@@ -132,6 +132,8 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
   // Alto del contenido de cada módulo, en filas. Solo sirve para dibujar: nunca se guarda.
   const [measured, setMeasured] = useState<Record<string, number>>({});
   const [notice, setNotice] = useState(false);
+  const [watchers, setWatchers] = useState<string[]>([]);
+  const [liveError, setLiveError] = useState<string | null>(null);
 
   const version = useRef(0);
   const latest = useRef({ title: '', modules: [] as NoteModule[] });
@@ -221,6 +223,42 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
   }, [noteId]);
 
   useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
+
+  // Las personas que solo leen no guardan cambios: si llega una versión más nueva, vuelven a cargarla.
+  useEffect(() => {
+    const channel = `note:${noteId}`;
+    const unsubscribe = realtime.subscribe(channel);
+    const unlisten = realtime.listen((message) => {
+      if (message.channel !== channel) return;
+      if (message.type === 'note.presence') {
+        const names = (message.data as { names?: unknown }).names;
+        setWatchers(Array.isArray(names) ? names.filter((name): name is string => typeof name === 'string') : []);
+        return;
+      }
+      if (message.type === 'error' && (message.data as { code?: string }).code === 'note_full') {
+        setLiveError('Esta nota ya tiene 6 personas mirando.');
+        return;
+      }
+      if (message.type !== 'note.updated' || loaded?.canEdit) return;
+      const remoteVersion = Number((message.data as { version?: unknown }).version);
+      if (!Number.isFinite(remoteVersion) || remoteVersion <= version.current) return;
+      void api<any>('GET', `/notes/${noteId}`)
+        .then((note) => {
+          if (note.version <= version.current) return;
+          const modules = readingOrder(withLayouts(note.modules));
+          version.current = note.version;
+          latest.current = { title: note.title, modules };
+          setTitle(note.title);
+          setModules(modules);
+          setLoaded({ canEdit: note.canEdit, author: note.author });
+        })
+        .catch(() => undefined);
+    });
+    return () => {
+      unlisten();
+      unsubscribe();
+    };
+  }, [noteId, loaded?.canEdit]);
 
   useEffect(() => {
     if (loaded) onTitleRef.current?.(title);
@@ -501,6 +539,9 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
           <span className="save-status">🔒 Solo lectura · de {loaded.author}</span>
         )}
       </div>
+
+      {watchers.length > 0 && <p className="muted">Viendo ahora: {watchers.join(', ')}</p>}
+      {liveError && <p className="error">{liveError}</p>}
 
       {!editable && (
         <p className="readonly-notice" role="status">
