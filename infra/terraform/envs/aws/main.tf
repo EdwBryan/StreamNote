@@ -326,7 +326,6 @@ resource "aws_iam_role_policy" "scheduler" {
 
 module "api" {
   source             = "../../modules/api"
-  providers          = { aws = aws.api }
   prefix             = local.prefix
   bundle_dir         = "${path.root}/../../../../backend/dist/lambda"
   queue_arns         = module.messaging.queue_arns
@@ -363,6 +362,10 @@ module "api" {
     REALTIME_MODE           = "none"
     EMULATE_S3_LIFECYCLE    = "false"
     WEB_ORIGIN              = module.web.url
+    SOCIAL_TABLE            = module.social.table_name
+    VAPID_PUBLIC_PARAM      = var.vapid_public_key == "" ? "" : aws_ssm_parameter.vapid_publica[0].name
+    VAPID_PRIVATE_PARAM     = var.vapid_private_key == "" ? "" : aws_ssm_parameter.vapid_privada[0].name
+    PUSH_SUBJECT            = module.web.url
 
   }
 }

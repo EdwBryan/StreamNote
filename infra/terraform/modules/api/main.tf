@@ -59,6 +59,17 @@ variable "jwt_audience" {
   default     = []
 }
 
+variable "social_table_arn" {
+  description = "Tabla social: comentarios, reacciones, suscripciones push y conexiones WebSocket"
+  type        = string
+}
+
+variable "vapid_parameter_arns" {
+  description = "ARN de las llaves VAPID en Parameter Store (Web Push). Vacío = sin Web Push"
+  type        = list(string)
+  default     = []
+}
+
 variable "ffmpeg_layer_arn" {
   description = "Capa de Lambda con ffmpeg/ffprobe en /opt/bin, para media-jobs"
   type        = string
@@ -107,6 +118,12 @@ locals {
     notificaciones = [
       { Effect = "Allow", Action = ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], Resource = var.table_arn },
     ]
+    social = [
+      { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:BatchWriteItem"], Resource = var.social_table_arn },
+    ]
+    vapid = length(var.vapid_parameter_arns) == 0 ? [] : [
+      { Effect = "Allow", Action = "ssm:GetParameter", Resource = var.vapid_parameter_arns },
+    ]
     grabaciones = [
       { Effect = "Allow", Action = ["s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:PutObjectTagging"], Resource = "${var.bucket_arn}/*" },
     ]
@@ -117,7 +134,7 @@ locals {
     comunidades    = { timeout = 15, memory = 512, permisos = ["db", "eventos"] }
     notas          = { timeout = 30, memory = 512, permisos = ["db", "eventos", "cola_notas"] }
     tareas         = { timeout = 15, memory = 512, permisos = ["db", "recordatorios"] }
-    notificaciones = { timeout = 20, memory = 512, permisos = ["db", "eventos", "cola_eventos", "recordatorios", "notificaciones"] }
+    notificaciones = { timeout = 20, memory = 512, permisos = ["db", "eventos", "cola_eventos", "recordatorios", "notificaciones", "social", "vapid"] }
     streaming      = { timeout = 300, memory = 2048, permisos = ["db", "eventos", "cola_media", "recordatorios", "grabaciones"] }
   }
 
@@ -142,6 +159,7 @@ locals {
 
   # Qué Lambda atiende cada ruta de la API. API Gateway elige la ruta más específica.
   rutas = {
+    "ANY /push/{proxy+}"               = "notificaciones"
     "ANY /auth/{proxy+}"               = "identidad"
     "ANY /me"                          = "identidad"
     "ANY /communities"                 = "comunidades"
