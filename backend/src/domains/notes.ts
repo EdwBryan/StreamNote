@@ -21,6 +21,7 @@ export const ModuleSchema = z.discriminatedUnion('type', [
     content: z.object({ items: z.array(z.object({ text: str(500), done: z.boolean() })).max(200) }),
   }),
   z.object({ type: z.literal('quote'), content: z.object({ text: str(5000), cite: str(200).optional() }) }),
+  z.object({ type: z.literal('image'), content: z.object({ fileId: z.string().uuid(), alt: str(300) }) }),
 ]);
 
 // Acomodo en una cuadrícula de 12 columnas, en unidades de cuadrícula. El alto es un mínimo:
@@ -52,6 +53,8 @@ export function defaultHeight(type: NoteModule['type']): number {
       return 2;
     case 'code':
       return 5;
+    case 'image':
+      return 8;
     case 'text':
     case 'quote':
     case 'checklist':
