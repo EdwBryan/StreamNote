@@ -10,8 +10,9 @@ import { folderRoutes } from '../domains/folders.js';
 import { streamRoutes } from '../domains/streams.js';
 import { notificationRoutes } from '../domains/notifications.js';
 import { pushRoutes } from '../domains/push.js';
+import { commentRoutes } from '../domains/comments.js';
 
-export const routes: Route[] = [...identityRoutes, ...communityRoutes, ...noteRoutes, ...folderRoutes, ...streamRoutes, ...notificationRoutes, ...pushRoutes];
+export const routes: Route[] = [...identityRoutes, ...communityRoutes, ...noteRoutes, ...commentRoutes, ...folderRoutes, ...streamRoutes, ...notificationRoutes, ...pushRoutes];
 
 export interface RawRequest {
   params: Record<string, string>;

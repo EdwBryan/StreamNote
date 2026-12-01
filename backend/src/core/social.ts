@@ -19,12 +19,15 @@ export const keys = {
   push: (endpoint: string) => `push#${createHash('sha256').update(endpoint).digest('hex').slice(0, 32)}`,
   connection: (connectionId: string) => `conn#${connectionId}`,
   channel: (channel: string) => `channel#${channel}`,
+  note: (noteId: string) => `note#${noteId}`,
+  comment: (createdAt: string, id: string) => `comment#${createdAt}#${id}`,
 };
 
 export interface PushSubscription { endpoint: string; keys: { p256dh: string; auth: string } }
 export interface ConnectionUser { id: string; name: string }
 export interface ChannelConnection { connectionId: string; userId: string; userName: string }
 export interface ConnectionMeta { userId: string; userName: string; channels: string[] }
+export interface Comment { id: string; noteId: string; authorId: string; authorName: string; text: string; createdAt: string }
 
 const connectionExpiry = () => Math.floor(Date.now() / 1000) + 3 * 3600;
 
@@ -62,6 +65,32 @@ export class SocialStore {
         Key: { pk: keys.user(userId), sk: keys.push(endpoint) },
       }),
     );
+  }
+
+  async addComment(noteId: string, comment: Comment) {
+    await this.doc.send(new PutCommand({
+      TableName: this.cfg.resources.socialTable,
+      Item: { pk: keys.note(noteId), sk: keys.comment(comment.createdAt, comment.id), ...comment },
+    }));
+  }
+
+  async comments(noteId: string): Promise<Comment[]> {
+    const result = await this.doc.send(new QueryCommand({
+      TableName: this.cfg.resources.socialTable,
+      KeyConditionExpression: 'pk = :pk AND begins_with(sk, :comment)',
+      ExpressionAttributeValues: { ':pk': keys.note(noteId), ':comment': 'comment#' },
+    }));
+    return (result.Items ?? []) as Comment[];
+  }
+
+  async deleteComment(noteId: string, commentId: string) {
+    const comment = (await this.comments(noteId)).find((item) => item.id === commentId);
+    if (!comment) return false;
+    await this.doc.send(new DeleteCommand({
+      TableName: this.cfg.resources.socialTable,
+      Key: { pk: keys.note(noteId), sk: keys.comment(comment.createdAt, comment.id) },
+    }));
+    return true;
   }
 
   async saveConnection(connectionId: string, user: ConnectionUser) {
