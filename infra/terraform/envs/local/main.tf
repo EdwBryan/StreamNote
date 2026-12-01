@@ -52,6 +52,11 @@ module "storage" {
   force_destroy = true
 }
 
+resource "aws_s3_bucket_cors_configuration" "archivos" {
+  bucket = module.storage.bucket_name
+  cors_rule { allowed_methods = ["PUT"]; allowed_origins = ["http://localhost:5173"]; allowed_headers = ["*"]; max_age_seconds = 3000 }
+}
+
 module "notifications" {
   source = "../../modules/notifications"
   prefix = local.prefix

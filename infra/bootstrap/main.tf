@@ -432,7 +432,7 @@ data "aws_iam_policy_document" "deploy_datos" {
     actions = [
       "s3:CreateBucket", "s3:DeleteBucket", "s3:ListBucket", "s3:ListBucketVersions",
       "s3:GetBucket*", "s3:PutBucketPolicy", "s3:DeleteBucketPolicy", "s3:PutBucketPublicAccessBlock",
-      "s3:PutBucketTagging", "s3:GetAccelerateConfiguration", "s3:GetLifecycleConfiguration",
+      "s3:PutBucketTagging", "s3:PutBucketCORS", "s3:GetAccelerateConfiguration", "s3:GetLifecycleConfiguration",
       "s3:PutLifecycleConfiguration", "s3:GetReplicationConfiguration",
       "s3:GetEncryptionConfiguration", "s3:PutEncryptionConfiguration", "s3:PutBucketVersioning",
     ]

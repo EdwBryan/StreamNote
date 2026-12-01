@@ -130,12 +130,15 @@ locals {
     grabaciones = [
       { Effect = "Allow", Action = ["s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:PutObjectTagging"], Resource = "${var.bucket_arn}/*" },
     ]
+    archivos = [
+      { Effect = "Allow", Action = ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"], Resource = "${var.bucket_arn}/notas/*" },
+    ]
   }
 
   functions = {
     identidad      = { timeout = 15, memory = 512, permisos = ["db"] }
     comunidades    = { timeout = 15, memory = 512, permisos = ["db", "eventos"] }
-    notas          = { timeout = 30, memory = 512, permisos = ["db", "eventos", "cola_notas", "social", "websocket"] }
+    notas          = { timeout = 30, memory = 512, permisos = ["db", "eventos", "cola_notas", "social", "websocket", "archivos"] }
     tareas         = { timeout = 15, memory = 512, permisos = ["db", "recordatorios"] }
     notificaciones = { timeout = 20, memory = 512, permisos = ["db", "eventos", "cola_eventos", "recordatorios", "notificaciones", "social", "vapid", "websocket"] }
     streaming      = { timeout = 300, memory = 2048, permisos = ["db", "eventos", "cola_media", "recordatorios", "grabaciones"] }
