@@ -11,7 +11,7 @@ export interface User {
   name: string;
 }
 
-export type ModuleType = 'text' | 'heading' | 'code' | 'checklist' | 'quote';
+export type ModuleType = 'text' | 'heading' | 'code' | 'checklist' | 'quote' | 'image';
 // Acomodo en la cuadrícula de 12 columnas, en unidades de cuadrícula
 export interface ModuleLayout {
   x: number;

@@ -22,6 +22,7 @@ import {
   type LayoutItem,
 } from 'react-grid-layout';
 import { api, realtime, type NoteModule, type ModuleType } from '../api';
+import { subirImagen } from '../archivos';
 import { Comments } from './Comments';
 import { Reactions } from './Reactions';
 import {
@@ -82,6 +83,7 @@ const blank: Record<ModuleType, () => any> = {
   code: () => ({ code: '', language: 'python' }),
   checklist: () => ({ items: [{ text: '', done: false }] }),
   quote: () => ({ text: '', cite: '' }),
+  image: () => ({ fileId: '', alt: '' }),
 };
 
 const typeNames: Record<ModuleType, string> = {
@@ -90,6 +92,7 @@ const typeNames: Record<ModuleType, string> = {
   code: 'Código',
   checklist: 'Lista',
   quote: 'Cita',
+  image: 'Imagen',
 };
 
 const statusText: Record<Status, string> = {
@@ -315,7 +318,12 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
     commit({ modules: readingOrder([...current, { ...m, layout: placeAtBottom(current, m.type) }]) });
   };
 
-  const add = (type: ModuleType) => append({ id: crypto.randomUUID(), type, content: blank[type]() });
+  const add = (type: ModuleType) => {
+    if (type !== 'image') return append({ id: crypto.randomUUID(), type, content: blank[type]() });
+    const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/png,image/jpeg,image/gif,image/webp';
+    input.onchange = async () => { const file = input.files?.[0]; if (!file) return; try { append({ id: crypto.randomUUID(), type, content: { fileId: await subirImagen(noteId, file), alt: '' } }); } catch (e) { setLoadError(e instanceof Error ? e.message : 'No se pudo subir la imagen'); } };
+    input.click();
+  };
 
   // «Antes» / «Después»: la alternativa con teclado al arrastre, en orden de lectura
   const move = (index: number, delta: number) => {
@@ -685,6 +693,8 @@ function ModuleInput({ m, onChange }: { m: NoteModule; onChange: (c: any) => voi
           ))}
         </ul>
       );
+    case 'image':
+      return <div><NoteImage fileId={c.fileId} alt={c.alt} /><input value={c.alt} placeholder="Texto alternativo" onChange={(e) => onChange({ ...c, alt: e.target.value })} /></div>;
   }
 }
 
@@ -718,5 +728,13 @@ export function ModuleView({ m }: { m: Pick<NoteModule, 'type' | 'content'> }) {
           ))}
         </ul>
       );
+    case 'image':
+      return <NoteImage fileId={c.fileId} alt={c.alt} />;
   }
+}
+
+function NoteImage({ fileId, alt }: { fileId: string; alt: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => { if (fileId) api<{ url: string }>('GET', `/notes/${location.pathname.split('/').pop()}/files/${fileId}`).then((r) => setUrl(r.url)).catch(() => setUrl(null)); }, [fileId]);
+  return url ? <img src={url} alt={alt} style={{ maxWidth: '100%' }} /> : <span className="muted">Cargando imagen…</span>;
 }
