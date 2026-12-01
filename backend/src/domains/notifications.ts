@@ -91,6 +91,16 @@ export async function handleDomainEvent(deps: Deps, type: string, d: D) {
         link: `/notes/${d.noteId}`,
       });
     }
+    case 'NoteCommented':
+      if (d.ownerId !== d.authorId) {
+        return notify(deps, [d.ownerId], {
+          type,
+          title: `${d.authorName} comentó «${d.noteTitle}»`,
+          body: 'Abre la nota para ver el comentario.',
+          link: `/notes/${d.noteId}`,
+        });
+      }
+      return;
     case 'RecordingReady':
       return notify(deps, [d.hostId, ...(await managerIds(deps.db, d.communityId))], {
         type,
