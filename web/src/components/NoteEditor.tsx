@@ -23,6 +23,7 @@ import {
 } from 'react-grid-layout';
 import { api, realtime, type NoteModule, type ModuleType } from '../api';
 import { Comments } from './Comments';
+import { Reactions } from './Reactions';
 import {
   GRID_COLS,
   ROW_PX,
@@ -551,6 +552,7 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
       )}
 
       {modules.length ? <GridFrame>{grid}</GridFrame> : <p className="muted empty-note">Esta nota está vacía.</p>}
+      <Reactions noteId={noteId} />
       <Comments noteId={noteId} isOwner={loaded.isOwner ?? false} />
 
       {editable && (
