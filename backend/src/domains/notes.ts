@@ -195,6 +195,8 @@ async function insertModules(db: Db, noteId: string, modules: NoteModule[]) {
 const emptyText = (): NoteModule => ({ id: randomUUID(), type: 'text', content: { text: '' } });
 
 export const noteRoutes = [
+  route({ method: 'POST', path: '/notes/:id/files', auth: 'user', body: z.object({ name: z.string().min(1).max(255), type: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']), size: z.number().int().min(1).max(5 * 1024 * 1024) }), async handler(req, deps) { const user = requireUser(req); const note = await loadNote(deps.db, idParam(req)); if (note.owner_id !== user.id || note.locked) throw forbidden('Solo el dueño puede subir archivos'); const b = req.body as { type: string; size: number }; const fileId = randomUUID(); return { fileId, uploadUrl: await deps.storage.uploadUrl(`notas/${note.id}/${fileId}`, b.type, b.size) }; } }),
+  route({ method: 'GET', path: '/notes/:id/files/:fileId', auth: 'user', async handler(req, deps) { const user = requireUser(req); const id = idParam(req); if (!(await canReadNote(deps.db, id, user.id))) throw forbidden('No tienes acceso a esta nota'); const fileId = z.string().uuid().safeParse(req.params.fileId); if (!fileId.success) throw notFound(); return { url: await deps.storage.signedUrl(`notas/${id}/${fileId.data}`, 600) }; } }),
   route({
     method: 'GET',
     path: '/notes',

@@ -124,6 +124,10 @@ export class Storage {
   async signedUrl(key: string, seconds = 3600) {
     return getSignedUrl(this.publicS3, new GetObjectCommand({ Bucket: this.bucket, Key: key }), { expiresIn: seconds });
   }
+
+  async uploadUrl(key: string, contentType: string, size: number, seconds = 300) {
+    return getSignedUrl(this.publicS3, new PutObjectCommand({ Bucket: this.bucket, Key: key, ContentType: contentType, ContentLength: size }), { expiresIn: seconds, signableHeaders: new Set(['content-type', 'content-length']) });
+  }
 }
 
 // ---------- Notificaciones (DynamoDB) ----------
