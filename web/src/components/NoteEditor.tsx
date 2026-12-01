@@ -22,6 +22,7 @@ import {
   type LayoutItem,
 } from 'react-grid-layout';
 import { api, realtime, type NoteModule, type ModuleType } from '../api';
+import { Comments } from './Comments';
 import {
   GRID_COLS,
   ROW_PX,
@@ -122,7 +123,7 @@ function sameIds(a: Layout, b: Layout): boolean {
 }
 
 export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEditor({ noteId, onShare, compact, onTitle }, ref) {
-  const [loaded, setLoaded] = useState<{ canEdit: boolean; author?: string } | null>(null);
+  const [loaded, setLoaded] = useState<{ canEdit: boolean; author?: string; isOwner?: boolean } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [modules, setModules] = useState<NoteModule[]>([]);
@@ -201,7 +202,7 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
           latest.current = { title: snap.title, modules: mods };
           setTitle(snap.title);
           setModules(mods);
-          setLoaded({ canEdit: n.canEdit, author: n.author });
+          setLoaded({ canEdit: n.canEdit, author: n.author, isOwner: n.isOwner });
           dirty.current = true;
           setStatus('pending');
           window.clearTimeout(timer.current);
@@ -214,7 +215,7 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
         latest.current = { title: n.title, modules: mods };
         setTitle(n.title);
         setModules(mods);
-        setLoaded({ canEdit: n.canEdit, author: n.author });
+        setLoaded({ canEdit: n.canEdit, author: n.author, isOwner: n.isOwner });
       })
       .catch((e) => alive && setLoadError(e.message));
     return () => {
@@ -250,7 +251,7 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
           latest.current = { title: note.title, modules };
           setTitle(note.title);
           setModules(modules);
-          setLoaded({ canEdit: note.canEdit, author: note.author });
+          setLoaded({ canEdit: note.canEdit, author: note.author, isOwner: note.isOwner });
         })
         .catch(() => undefined);
     });
@@ -550,6 +551,7 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
       )}
 
       {modules.length ? <GridFrame>{grid}</GridFrame> : <p className="muted empty-note">Esta nota está vacía.</p>}
+      <Comments noteId={noteId} isOwner={loaded.isOwner ?? false} />
 
       {editable && (
         <div className="add-bar" role="group" aria-label="Agregar módulo">
