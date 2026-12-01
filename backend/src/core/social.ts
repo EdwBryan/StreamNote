@@ -21,6 +21,7 @@ export const keys = {
   channel: (channel: string) => `channel#${channel}`,
   note: (noteId: string) => `note#${noteId}`,
   comment: (createdAt: string, id: string) => `comment#${createdAt}#${id}`,
+  reaction: (type: ReactionType, userId: string) => `reaction#${type}#${userId}`,
 };
 
 export interface PushSubscription { endpoint: string; keys: { p256dh: string; auth: string } }
@@ -28,6 +29,9 @@ export interface ConnectionUser { id: string; name: string }
 export interface ChannelConnection { connectionId: string; userId: string; userName: string }
 export interface ConnectionMeta { userId: string; userName: string; channels: string[] }
 export interface Comment { id: string; noteId: string; authorId: string; authorName: string; text: string; createdAt: string }
+export const reactionTypes = ['like', 'love', 'idea', 'question', 'party'] as const;
+export type ReactionType = (typeof reactionTypes)[number];
+export const isReactionType = (value: string): value is ReactionType => (reactionTypes as readonly string[]).includes(value);
 
 const connectionExpiry = () => Math.floor(Date.now() / 1000) + 3 * 3600;
 
@@ -91,6 +95,21 @@ export class SocialStore {
       Key: { pk: keys.note(noteId), sk: keys.comment(comment.createdAt, comment.id) },
     }));
     return true;
+  }
+
+  async toggleReaction(noteId: string, type: ReactionType, userId: string) {
+    const key = { pk: keys.note(noteId), sk: keys.reaction(type, userId) };
+    const existing = await this.doc.send(new GetCommand({ TableName: this.cfg.resources.socialTable, Key: key }));
+    if (existing.Item) { await this.doc.send(new DeleteCommand({ TableName: this.cfg.resources.socialTable, Key: key })); return false; }
+    await this.doc.send(new PutCommand({ TableName: this.cfg.resources.socialTable, Item: { ...key, type, userId } }));
+    return true;
+  }
+
+  async reactions(noteId: string, userId: string) {
+    const result = await this.doc.send(new QueryCommand({ TableName: this.cfg.resources.socialTable, KeyConditionExpression: 'pk = :pk AND begins_with(sk, :reaction)', ExpressionAttributeValues: { ':pk': keys.note(noteId), ':reaction': 'reaction#' } }));
+    const counts: Record<ReactionType, number> = { like: 0, love: 0, idea: 0, question: 0, party: 0 }; const mine: ReactionType[] = [];
+    for (const item of result.Items ?? []) { const type = item.type as ReactionType; if (type in counts) { counts[type]++; if (item.userId === userId) mine.push(type); } }
+    return { counts, mine };
   }
 
   async saveConnection(connectionId: string, user: ConnectionUser) {

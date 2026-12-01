@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Deps } from '../app/deps.js';
-import { forbidden, idParam, notFound, requireUser, route } from '../core/http.js';
+import { badRequest, forbidden, idParam, notFound, requireUser, route } from '../core/http.js';
+import { isReactionType, reactionTypes, type ReactionType } from '../core/social.js';
 import { canReadNote } from './notes.js';
 
 const CommentBody = z.object({ text: z.string().trim().min(1).max(2000) });
+const ReactionParam = z.enum(reactionTypes);
 
 async function readable(deps: Deps, noteId: string, userId: string) {
   if (!(await canReadNote(deps.db, noteId, userId))) throw forbidden('No tienes acceso a esta nota');
@@ -19,6 +21,14 @@ async function noteInfo(deps: Deps, noteId: string) {
 }
 
 export const commentRoutes = [
+  route({
+    method: 'GET', path: '/notes/:id/reactions', auth: 'user',
+    async handler(req, deps) { const user = requireUser(req); const noteId = idParam(req); await readable(deps, noteId, user.id); return deps.social.reactions(noteId, user.id); },
+  }),
+  route({
+    method: 'PUT', path: '/notes/:id/reactions/:type', auth: 'user',
+    async handler(req, deps) { const user = requireUser(req); const noteId = idParam(req); await readable(deps, noteId, user.id); const parsed = ReactionParam.safeParse(req.params.type); if (!parsed.success || !isReactionType(req.params.type)) throw badRequest('Tipo de reacción no válido'); const active = await deps.social.toggleReaction(noteId, parsed.data as ReactionType, user.id); return { type: parsed.data, active, ...(await deps.social.reactions(noteId, user.id)) }; },
+  }),
   route({
     method: 'GET', path: '/notes/:id/comments', auth: 'user',
     async handler(req, deps) {
