@@ -508,6 +508,12 @@ data "aws_iam_policy_document" "deploy_video" {
       values   = ["ivs.amazonaws.com"]
     }
   }
+  # Con estas credenciales IVS le da a su rol permiso de escribir en el bucket de grabaciones
+  statement {
+    sid       = "IvsPermisoBucket"
+    actions   = ["iam:PutRolePolicy", "iam:AttachRolePolicy", "iam:DeleteRolePolicy"]
+    resources = ["arn:aws:iam::${local.account}:role/aws-service-role/ivs.amazonaws.com/AWSServiceRoleForIVSRecordToS3*"]
+  }
   # El destroy borra los canales y las salas que creó la Lambda (Terraform no los conoce)
   statement {
     sid       = "IvsListar"
