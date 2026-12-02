@@ -6,9 +6,11 @@
 //   mediaJobs     ← SQS media-jobs       (en AWS lo llena la regla "IVS Recording State Change")
 import { buildDeps } from '../app/deps.js';
 import { execute, matchRoute } from '../app/router.js';
-import { applyNoteWrite } from '../domains/notes.js';
+import { applyAndAnnounce } from '../domains/notes.js';
 import { handleDomainEvent } from '../domains/notifications.js';
 import { processRecording } from '../domains/streams.js';
+import { alConectar, alDesconectar, alRecibir } from '../domains/live.js';
+import { eachRecord, type SqsEvent } from '../core/lote.js';
 
 // Tipos mínimos para no depender de @types/aws-lambda
 interface HttpEvent {
@@ -19,8 +21,11 @@ interface HttpEvent {
   isBase64Encoded?: boolean;
   requestContext: { http: { method: string }; stage?: string };
 }
-interface SqsEvent {
-  Records: { messageId: string; body: string; eventSourceARN?: string }[];
+
+interface WsEvent {
+  requestContext: { routeKey: string; connectionId: string; eventType: 'CONNECT' | 'DISCONNECT' | 'MESSAGE' };
+  queryStringParameters?: Record<string, string>;
+  body?: string;
 }
 
 // Se crean una vez por contenedor de Lambda y se reutilizan entre invocaciones
@@ -46,25 +51,25 @@ export async function http(event: HttpEvent) {
   return { statusCode: res.status, headers: { 'content-type': 'application/json' }, body: JSON.stringify(res.body) };
 }
 
-async function eachRecord(event: SqsEvent, fn: (body: any) => Promise<unknown>) {
-  const batchItemFailures: { itemIdentifier: string }[] = [];
-  for (const r of event.Records) {
-    try {
-      await fn(JSON.parse(r.body));
-    } catch (e) {
-      console.error(e);
-      batchItemFailures.push({ itemIdentifier: r.messageId });
-    }
-  }
-  return { batchItemFailures };
-}
-
-export const noteWrites = (event: SqsEvent) => eachRecord(event, (m) => applyNoteWrite(deps, m));
+export const noteWrites = (event: SqsEvent) => eachRecord(event, (m) => applyAndAnnounce(deps, m));
 export const domainEvents = (event: SqsEvent) => eachRecord(event, (e) => handleDomainEvent(deps, e['detail-type'], e.detail));
 export const mediaJobs = (event: SqsEvent) => eachRecord(event, (j) => processRecording(deps, j.streamId));
 
 // Entrada única de las Lambdas por dominio: si el evento viene de una cola, la cola decide qué hacer
-export async function handler(event: HttpEvent | SqsEvent) {
+export async function ws(event: WsEvent) {
+  const { eventType, connectionId } = event.requestContext;
+  if (eventType === 'CONNECT') return { statusCode: await alConectar(deps, connectionId, event.queryStringParameters?.token) };
+  if (eventType === 'DISCONNECT') await alDesconectar(deps, connectionId);
+  else await alRecibir(deps, connectionId, event.body ?? '');
+  return { statusCode: 200 };
+}
+
+function isWsEvent(event: HttpEvent | WsEvent | SqsEvent): event is WsEvent {
+  return 'requestContext' in event && 'connectionId' in event.requestContext;
+}
+
+export async function handler(event: HttpEvent | WsEvent | SqsEvent) {
+  if (isWsEvent(event)) return ws(event);
   if (!('Records' in event)) return http(event);
   const queue = event.Records[0]?.eventSourceARN ?? '';
   if (queue.endsWith('-note-writes')) return noteWrites(event);
