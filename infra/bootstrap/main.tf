@@ -393,7 +393,7 @@ data "aws_iam_policy_document" "deploy_datos" {
     condition {
       test     = "StringEquals"
       variable = "aws:ResourceTag/entorno"
-      values   = ["dev"]
+      values   = [each.key]
     }
   }
 
@@ -434,7 +434,7 @@ data "aws_iam_policy_document" "deploy_datos" {
     resources = ["arn:aws:dynamodb:${local.region}:${local.account}:table/${each.value.prefix}-*"]
   }
 
-  # --- S3 de la app (web y grabaciones: streamnote-dev-<cuenta>-*) ---
+  # --- S3 de la app (web y grabaciones: streamnote-<ambiente>-<cuenta>-*) ---
   statement {
     sid = "AppBuckets"
     actions = [

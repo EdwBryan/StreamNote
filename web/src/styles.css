@@ -324,7 +324,8 @@ table.members { width: 100%; border-collapse: collapse; }
   backdrop-filter: blur(1.5px);
   -webkit-backdrop-filter: blur(1.5px);
 }
-.sheet.readonly .sheet-head, .sheet.readonly .modules, .sheet.readonly .empty-note { position: relative; z-index: 1; }
+.sheet.readonly .sheet-head, .sheet.readonly .modules, .sheet.readonly .empty-note,
+.sheet.readonly .note-live, .sheet.readonly .note-reactions, .sheet.readonly .note-comments { position: relative; z-index: 1; }
 @media (prefers-reduced-transparency: reduce) { .sheet.readonly::after { display: none; } }
 /* Aviso fijo abajo en la pantalla: no tapa el encabezado y se ve aunque la nota sea larga */
 .sheet .readonly-notice {
