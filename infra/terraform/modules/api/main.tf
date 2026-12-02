@@ -296,16 +296,25 @@ resource "aws_apigatewayv2_authorizer" "cognito" {
 locals {
   # Rutas sin token de Cognito: el inicio de sesión local y las internas (que piden su propio secreto)
   rutas_publicas = ["ANY /auth/{proxy+}", "ANY /internal/{proxy+}"]
+
+  # Un método por ruta: con ANY, el OPTIONS del navegador caía en el authorizer y recibía 401.
+  # Sin ruta para OPTIONS, API Gateway responde el preflight solo, con los encabezados CORS.
+  rutas_por_metodo = merge([
+    for ruta, funcion in local.rutas : {
+      for metodo in ["GET", "POST", "PUT", "PATCH", "DELETE"] :
+      replace(ruta, "ANY ", "${metodo} ") => { funcion = funcion, publica = contains(local.rutas_publicas, ruta) }
+    }
+  ]...)
 }
 
 resource "aws_apigatewayv2_route" "this" {
   #checkov:skip=CKV_AWS_309:Todas las rutas usan el authorizer de Cognito, salvo /auth (inicio de sesión) e /internal (secreto propio).
-  for_each           = local.rutas
+  for_each           = local.rutas_por_metodo
   api_id             = aws_apigatewayv2_api.http.id
   route_key          = each.key
-  target             = "integrations/${aws_apigatewayv2_integration.http[each.value].id}"
-  authorization_type = var.jwt_issuer == "" || contains(local.rutas_publicas, each.key) ? "NONE" : "JWT"
-  authorizer_id      = var.jwt_issuer == "" || contains(local.rutas_publicas, each.key) ? null : aws_apigatewayv2_authorizer.cognito[0].id
+  target             = "integrations/${aws_apigatewayv2_integration.http[each.value.funcion].id}"
+  authorization_type = var.jwt_issuer == "" || each.value.publica ? "NONE" : "JWT"
+  authorizer_id      = var.jwt_issuer == "" || each.value.publica ? null : aws_apigatewayv2_authorizer.cognito[0].id
 }
 
 # Logs de acceso de la API: quién llamó, a qué ruta y qué respondió
