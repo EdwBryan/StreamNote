@@ -550,8 +550,8 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
         )}
       </div>
 
-      {watchers.length > 0 && <p className="muted">Viendo ahora: {watchers.join(', ')}</p>}
-      {liveError && <p className="error">{liveError}</p>}
+      {watchers.length > 0 && <p className="muted note-live">Viendo ahora: {watchers.join(', ')}</p>}
+      {liveError && <p className="error note-live">{liveError}</p>}
 
       {!editable && (
         <p className="readonly-notice" role="status">
