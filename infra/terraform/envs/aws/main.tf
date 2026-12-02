@@ -287,7 +287,7 @@ module "backup" {
   source         = "../../modules/backup"
   providers      = { aws = aws.respaldos }
   prefix         = local.prefix
-  resource_arns  = [module.database.cluster_arn, module.notifications.table_arn]
+  resource_arns  = [module.database.cluster_arn, module.notifications.table_arn, module.social.table_arn]
   force_destroy  = !var.is_prod
   retention_days = var.backup_retention_days
 }
