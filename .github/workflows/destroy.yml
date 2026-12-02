@@ -1,12 +1,17 @@
-# Borra todo dev para que no siga cobrando. Solo se corre a mano y hay que escribir "destruir".
-# Para volver a levantarlo basta con otro merge a development.
+# Borra un ambiente entero para que no siga cobrando. Solo se corre a mano y hay que escribir "destruir".
+# Para volver a levantarlo: otro merge a su rama o "Run workflow" en deploy.
 name: destroy
 
 on:
   workflow_dispatch:
     inputs:
+      ambiente:
+        description: "Ambiente que se borra"
+        type: choice
+        options: [dev, prod]
+        default: dev
       confirmar:
-        description: 'Escribe "destruir" para borrar todo dev'
+        description: 'Escribe "destruir" para borrar todo el ambiente'
         required: true
 
 permissions:
@@ -19,10 +24,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60   # tarda de 6 a 22 min (CloudFront tarda en borrarse)
     env:
-      STAGE: dev
-    environment: dev
+      STAGE: ${{ inputs.ambiente }}
+    environment: ${{ inputs.ambiente }}
     concurrency:
-      group: deploy-dev   # nunca a la vez que un deploy
+      group: deploy-${{ inputs.ambiente }}   # nunca a la vez que un deploy
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -47,15 +52,28 @@ jobs:
         with:
           terraform_version: "1.10.5"
 
-      - name: Terraform destroy
+      - name: Terraform init
         working-directory: infra/terraform/envs/aws
-        env:
-          TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
         run: |
           terraform init -input=false \
             -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
             -backend-config="key=lab09/${STAGE}/terraform.tfstate"
-          terraform destroy -input=false -auto-approve -var-file="${STAGE}.tfvars"
+
+      # Prod tiene protección contra borrado en Aurora y en los buckets: primero se apaga
+      - name: Quitar protecciones de prod
+        if: inputs.ambiente == 'prod'
+        working-directory: infra/terraform/envs/aws
+        env:
+          TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
+        run: |
+          terraform apply -input=false -auto-approve -var-file="${STAGE}.tfvars" -var="is_prod=false" \
+            -target=module.database -target=module.web -target=module.storage -target=module.backup
+
+      - name: Terraform destroy
+        working-directory: infra/terraform/envs/aws
+        env:
+          TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
+        run: terraform destroy -input=false -auto-approve -var-file="${STAGE}.tfvars" -var="is_prod=false"
 
       # Que el destroy avise si dejó algo cobrando
       - name: Verificar que no quedó nada
