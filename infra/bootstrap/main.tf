@@ -812,8 +812,75 @@ resource "aws_budgets_budget" "diario" {
   }
 }
 
+# 6) Detección de drift: rol de solo lectura, solo desde el environment drift (rama main)
+data "aws_iam_policy_document" "trust_drift" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:EdwBryan@268266098/StreamNote@1435819305:environment:drift"]
+    }
+  }
+}
+
+resource "aws_iam_role" "drift" {
+  name               = "lab09-github-actions-drift"
+  assume_role_policy = data.aws_iam_policy_document.trust_drift.json
+}
+
+resource "aws_iam_role_policy_attachment" "drift_lectura" {
+  role       = aws_iam_role.drift.name
+  policy_arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"
+}
+
+data "aws_iam_policy_document" "drift" {
+  statement {
+    sid       = "AvisarPorCorreo"
+    actions   = ["sns:Publish"]
+    resources = [for a in keys(local.ambientes) : "arn:aws:sns:${local.region}:${local.account}:streamnote-${a}-alertas"]
+  }
+  # ReadOnlyAccess también lee datos; el plan solo necesita la configuración
+  statement {
+    sid    = "SinDatosDeUsuarios"
+    effect = "Deny"
+    actions = [
+      "dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query", "dynamodb:Scan", "dynamodb:PartiQLSelect",
+      "sqs:ReceiveMessage", "logs:GetLogEvents", "logs:FilterLogEvents", "logs:StartQuery", "logs:StartLiveTail",
+      "cognito-idp:ListUsers", "cognito-idp:ListUsersInGroup", "cognito-idp:AdminGetUser",
+      "rds:DownloadDBLogFilePortion", "rds:DownloadCompleteDBLogFile",
+    ]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "SinArchivosDeUsuarios"
+    effect    = "Deny"
+    actions   = ["s3:GetObject", "s3:GetObjectVersion"]
+    resources = [for a in keys(local.ambientes) : "arn:aws:s3:::streamnote-${a}-*/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "drift" {
+  name   = "avisar-sin-datos"
+  role   = aws_iam_role.drift.id
+  policy = data.aws_iam_policy_document.drift.json
+}
+
 output "role_arns" {
   value = { for a, r in aws_iam_role.github_deploy : a => r.arn }
+}
+
+output "drift_role_arn" {
+  value = aws_iam_role.drift.arn
 }
 
 output "state_bucket" {
