@@ -398,7 +398,7 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
     >
       <MeasuredBox id={m.id} onRows={onRows}>
         {m.sourceAuthor && <span className="highlight-tag">de {m.sourceAuthor}</span>}
-        {editable ? <ModuleInput m={m} onChange={(c) => setModule(m.id, c)} /> : <ModuleView m={m} />}
+        {editable ? <ModuleInput m={m} noteId={noteId} onChange={(c) => setModule(m.id, c)} /> : <ModuleView m={m} noteId={noteId} />}
         {editable && (
           <div className="module-tools">
             <span className="module-drag" title="Arrastrar" aria-hidden="true">
@@ -410,7 +410,7 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
             <button type="button" onClick={() => move(i, 1)} disabled={i === modules.length - 1} aria-label="Mover el módulo después" title="Después">
               Después
             </button>
-            {onShare && (
+            {onShare && m.type !== 'image' && (
               <button type="button" className="share" onClick={() => share(m)} disabled={sharing === m.id}>
                 {sharedIds.has(m.id) ? 'Compartido' : sharing === m.id ? 'Compartiendo…' : 'Compartir en el directo'}
               </button>
@@ -645,7 +645,7 @@ function AutoTextarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
   return <textarea ref={el} {...props} />;
 }
 
-function ModuleInput({ m, onChange }: { m: NoteModule; onChange: (c: any) => void }) {
+function ModuleInput({ m, noteId, onChange }: { m: NoteModule; noteId: string; onChange: (c: any) => void }) {
   const c = m.content;
   switch (m.type) {
     case 'heading':
@@ -694,11 +694,16 @@ function ModuleInput({ m, onChange }: { m: NoteModule; onChange: (c: any) => voi
         </ul>
       );
     case 'image':
-      return <div><NoteImage fileId={c.fileId} alt={c.alt} /><input value={c.alt} placeholder="Texto alternativo" onChange={(e) => onChange({ ...c, alt: e.target.value })} /></div>;
+      return (
+        <div>
+          <NoteImage noteId={noteId} fileId={c.fileId} alt={c.alt} />
+          <input value={c.alt} placeholder="Texto alternativo" onChange={(e) => onChange({ ...c, alt: e.target.value })} />
+        </div>
+      );
   }
 }
 
-export function ModuleView({ m }: { m: Pick<NoteModule, 'type' | 'content'> }) {
+export function ModuleView({ m, noteId }: { m: Pick<NoteModule, 'type' | 'content'>; noteId?: string }) {
   const c = m.content;
   switch (m.type) {
     case 'heading':
@@ -729,12 +734,18 @@ export function ModuleView({ m }: { m: Pick<NoteModule, 'type' | 'content'> }) {
         </ul>
       );
     case 'image':
-      return <NoteImage fileId={c.fileId} alt={c.alt} />;
+      // Sin nota (un módulo compartido en un directo) no hay de dónde pedir el archivo
+      return noteId ? <NoteImage noteId={noteId} fileId={c.fileId} alt={c.alt} /> : <span className="muted">Imagen{c.alt ? `: ${c.alt}` : ''}</span>;
   }
 }
 
-function NoteImage({ fileId, alt }: { fileId: string; alt: string }) {
+function NoteImage({ noteId, fileId, alt }: { noteId: string; fileId: string; alt: string }) {
   const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => { if (fileId) api<{ url: string }>('GET', `/notes/${location.pathname.split('/').pop()}/files/${fileId}`).then((r) => setUrl(r.url)).catch(() => setUrl(null)); }, [fileId]);
+  useEffect(() => {
+    if (!fileId) return;
+    api<{ url: string }>('GET', `/notes/${noteId}/files/${fileId}`)
+      .then((r) => setUrl(r.url))
+      .catch(() => setUrl(null));
+  }, [noteId, fileId]);
   return url ? <img src={url} alt={alt} style={{ maxWidth: '100%' }} /> : <span className="muted">Cargando imagen…</span>;
 }
