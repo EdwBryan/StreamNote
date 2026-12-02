@@ -1,8 +1,14 @@
 # Hosting de la web (React + Vite compilado): S3 privado detrás de CloudFront.
 # El bucket no es público: solo CloudFront puede leerlo (Origin Access Control).
+# Origen 2: las grabaciones de IVS en HLS, solo con cookies firmadas.
 
 variable "prefix" {
   type = string
+}
+
+variable "grabaciones" {
+  description = "Bucket de grabaciones y grupo de llaves que firma el acceso"
+  type        = object({ domain = string, key_group_id = string })
 }
 
 variable "force_destroy" {
@@ -102,7 +108,7 @@ resource "aws_cloudfront_distribution" "web" {
   #checkov:skip=CKV_AWS_174:Sin dominio propio se usa el certificado de CloudFront, que no deja fijar la versión de TLS.
   #checkov:skip=CKV2_AWS_42:No hay dominio propio, así que no hay certificado propio.
   #checkov:skip=CKV_AWS_86:Un bucket para los logs de CloudFront no está en el diagrama.
-  #checkov:skip=CKV_AWS_310:Hay un solo origen (S3, 99.99 %); un origen de respaldo sería otro bucket en otra región.
+  #checkov:skip=CKV_AWS_310:Los orígenes son buckets de S3 (99.99 %); un origen de respaldo sería otro bucket en otra región.
   #checkov:skip=CKV2_AWS_47:La regla de Log4j es para Java; el backend es Node.js.
   #checkov:skip=CKV2_AWS_32:Sí tiene cabeceras de seguridad (política administrada SecurityHeadersPolicy); Checkov solo reconoce una creada en el código.
   enabled             = true
@@ -115,6 +121,25 @@ resource "aws_cloudfront_distribution" "web" {
     domain_name              = aws_s3_bucket.web.bucket_regional_domain_name
     origin_id                = "s3-web"
     origin_access_control_id = aws_cloudfront_origin_access_control.web.id
+  }
+
+  origin {
+    domain_name              = var.grabaciones.domain
+    origin_id                = "s3-grabaciones"
+    origin_access_control_id = aws_cloudfront_origin_access_control.web.id
+  }
+
+  # Mismo dominio que la web: el navegador manda las cookies firmadas sin CORS
+  ordered_cache_behavior {
+    path_pattern               = "/ivs/*"
+    target_origin_id           = "s3-grabaciones"
+    viewer_protocol_policy     = "https-only"
+    allowed_methods            = ["GET", "HEAD"]
+    cached_methods             = ["GET", "HEAD"]
+    compress                   = true
+    trusted_key_groups         = [var.grabaciones.key_group_id]
+    cache_policy_id            = "658327ea-f89d-4fab-a63d-7e88639e58f6" # CachingOptimized
+    response_headers_policy_id = "67f7725c-6f97-4210-82d7-5512b31e9d03" # SecurityHeadersPolicy
   }
 
   default_cache_behavior {
@@ -195,6 +220,10 @@ resource "aws_s3_bucket_policy" "web" {
 
 output "bucket_name" {
   value = aws_s3_bucket.web.bucket
+}
+
+output "distribution_arn" {
+  value = aws_cloudfront_distribution.web.arn
 }
 
 output "distribution_id" {

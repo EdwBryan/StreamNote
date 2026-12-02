@@ -142,6 +142,8 @@ jobs:
           npm ci
           npm run build
           aws s3 sync dist "s3://$WEB_BUCKET" --delete
+          # El reproductor de IVS carga su WebAssembly solo si llega como application/wasm
+          aws s3 cp dist/assets "s3://$WEB_BUCKET/assets" --recursive --exclude "*" --include "*.wasm" --content-type application/wasm
           aws cloudfront create-invalidation --distribution-id "$CF_ID" --paths "/*"
 
       # 4) Prueba después del deploy: la API responde y pide token.
