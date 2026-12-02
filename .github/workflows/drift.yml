@@ -1,0 +1,92 @@
+# Detección de drift: cada mañana compara AWS con el código de cada ambiente.
+# Si alguien cambió algo a mano (o falta desplegar), avisa por correo y el workflow falla.
+name: drift
+
+on:
+  schedule:
+    - cron: "0 12 * * *" # 7:00 en Perú
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: drift # rol de solo lectura; no necesita aprobación
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - stage: dev
+            ref: development
+          - stage: prod
+            ref: main
+    env:
+      STAGE: ${{ matrix.stage }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # El plan compara el código de las Lambdas: se compila igual que en el deploy
+      - name: Compilar backend para Lambda
+        working-directory: backend
+        run: |
+          npm ci
+          npm run build:lambda
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+          terraform_wrapper: false
+
+      - name: Comparar AWS con el código
+        working-directory: infra/terraform/envs/aws
+        env:
+          TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
+          TF_VAR_vapid_public_key: ${{ secrets.VAPID_PUBLIC_KEY }}
+          TF_VAR_vapid_private_key: ${{ secrets.VAPID_PRIVATE_KEY }}
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
+            -backend-config="key=lab09/${STAGE}/terraform.tfstate"
+          # Prod solo existe cerca de la expo
+          if [ -z "$(terraform state list)" ]; then
+            echo "### \`$STAGE\` no está desplegado" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # -lock=false: el rol es de solo lectura y no puede tomar el bloqueo
+          set +e
+          terraform plan -input=false -lock=false -detailed-exitcode -no-color -var-file="${STAGE}.tfvars" > plan.txt
+          codigo=$?
+          set -e
+          if [ "$codigo" = 0 ]; then
+            echo "### \`$STAGE\` coincide con el código" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$codigo" = 1 ]; then
+            cat plan.txt
+            exit 1
+          fi
+          cambios=$(grep -E '^  # .* (will|must) be' plan.txt | sed 's/^  # //')
+          resumen=$(grep -E '^Plan:' plan.txt)
+          printf '### Drift en `%s`\n%s\n```\n%s\n```\n' "$STAGE" "$resumen" "$cambios" >> "$GITHUB_STEP_SUMMARY"
+          cuenta=$(aws sts get-caller-identity --query Account --output text)
+          aws sns publish \
+            --topic-arn "arn:aws:sns:${AWS_REGION}:${cuenta}:streamnote-${STAGE}-alertas" \
+            --subject "StreamNote: drift en ${STAGE}" \
+            --message "$(printf 'AWS no coincide con el código de %s.\n%s\n\n%s\n\nDetalle: %s/%s/actions/runs/%s' \
+              "$STAGE" "$resumen" "$cambios" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")"
+          exit 1
