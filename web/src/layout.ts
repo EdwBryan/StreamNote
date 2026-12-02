@@ -28,7 +28,7 @@ export interface Drop<T extends GridItem> {
   split: boolean;
 }
 
-const heights: Record<ModuleType, number> = { heading: 2, text: 3, quote: 3, checklist: 3, code: 5 };
+const heights: Record<ModuleType, number> = { heading: 2, text: 3, quote: 3, checklist: 3, code: 5, image: 8 };
 
 /** Alto inicial por tipo, el mismo que usa el servidor. */
 export const defaultHeight = (type: ModuleType): number => heights[type];

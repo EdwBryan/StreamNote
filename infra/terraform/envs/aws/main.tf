@@ -153,6 +153,19 @@ variable "backup_retention_days" {
   default     = 730
 }
 
+variable "vapid_public_key" {
+  description = "Llave pública VAPID de Web Push (secreto VAPID_PUBLIC_KEY de GitHub); vacío = sin Web Push"
+  type        = string
+  default     = ""
+}
+
+variable "vapid_private_key" {
+  description = "Llave privada VAPID de Web Push (secreto VAPID_PRIVATE_KEY de GitHub)"
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
 variable "alert_email" {
   description = "Correo que recibe las alarmas (secreto ALERT_EMAIL de GitHub)"
   type        = string
@@ -199,10 +212,42 @@ module "storage" {
   force_destroy = !var.is_prod
 }
 
+resource "aws_s3_bucket_cors_configuration" "archivos" {
+  bucket = module.storage.bucket_name
+  cors_rule {
+    allowed_methods = ["PUT"]
+    allowed_origins = [module.web.url]
+    allowed_headers = ["*"]
+    max_age_seconds = 3000
+  }
+}
+
 module "notifications" {
   source    = "../../modules/notifications"
   providers = { aws = aws.notificaciones }
   prefix    = local.prefix
+}
+
+module "social" {
+  source    = "../../modules/social"
+  providers = { aws = aws.notificaciones }
+  prefix    = local.prefix
+}
+
+# Llaves VAPID de Web Push (diagrama: Parameter Store). Solo se crean si el pipeline las recibe.
+resource "aws_ssm_parameter" "vapid_publica" {
+  #checkov:skip=CKV2_AWS_34:Es la llave pública: la recibe cualquier navegador, así que cifrarla no protege nada.
+  count = var.vapid_public_key == "" ? 0 : 1
+  name  = "${local.prefix}-vapid-publica"
+  type  = "String"
+  value = var.vapid_public_key
+}
+resource "aws_ssm_parameter" "vapid_privada" {
+  #checkov:skip=CKV_AWS_337:Cifrada con la llave de AWS (aws/ssm); una llave propia cuesta 1 USD al mes.
+  count = var.vapid_private_key == "" ? 0 : 1
+  name  = "${local.prefix}-vapid-privada"
+  type  = "SecureString"
+  value = var.vapid_private_key
 }
 
 module "database" {
@@ -291,20 +336,23 @@ resource "aws_iam_role_policy" "scheduler" {
 }
 
 module "api" {
-  source             = "../../modules/api"
-  providers          = { aws = aws.api }
-  prefix             = local.prefix
-  bundle_dir         = "${path.root}/../../../../backend/dist/lambda"
-  queue_arns         = module.messaging.queue_arns
-  event_bus_arn      = module.messaging.event_bus_arn
-  bucket_arn         = module.storage.bucket_arn
-  table_arn          = module.notifications.table_arn
-  db_cluster_arn     = module.database.cluster_arn
-  db_secret_arn      = module.database.secret_arn
-  scheduler_role_arn = aws_iam_role.scheduler.arn
-  web_origins        = [module.web.url]
-  ffmpeg_layer_arn   = var.ffmpeg_layer_arn
-
+  source               = "../../modules/api"
+  providers            = { aws = aws.api }
+  prefix               = local.prefix
+  bundle_dir           = "${path.root}/../../../../backend/dist/lambda"
+  queue_arns           = module.messaging.queue_arns
+  event_bus_arn        = module.messaging.event_bus_arn
+  bucket_arn           = module.storage.bucket_arn
+  table_arn            = module.notifications.table_arn
+  db_cluster_arn       = module.database.cluster_arn
+  db_secret_arn        = module.database.secret_arn
+  scheduler_role_arn   = aws_iam_role.scheduler.arn
+  web_origins          = [module.web.url]
+  ffmpeg_layer_arn     = var.ffmpeg_layer_arn
+  jwt_issuer           = var.auth_mode == "cognito" ? "https://${aws_cognito_user_pool.this.endpoint}" : ""
+  jwt_audience         = [aws_cognito_user_pool_client.web.id]
+  social_table_arn     = module.social.table_arn
+  vapid_parameter_arns = concat(aws_ssm_parameter.vapid_publica[*].arn, aws_ssm_parameter.vapid_privada[*].arn)
   environment = {
     STAGE                   = var.stage
     AUTH_MODE               = var.auth_mode
@@ -324,9 +372,14 @@ module "api" {
     SCHEDULER_TARGET_ARN    = module.messaging.queue_arns["domain-events"]
     SCHEDULER_ROLE_ARN      = aws_iam_role.scheduler.arn
     MEDIA_PROVIDER          = "ivs"
-    REALTIME_MODE           = "none"
+    REALTIME_MODE           = "websocket"
     EMULATE_S3_LIFECYCLE    = "false"
     WEB_ORIGIN              = module.web.url
+    SOCIAL_TABLE            = module.social.table_name
+    VAPID_PUBLIC_PARAM      = var.vapid_public_key == "" ? "" : aws_ssm_parameter.vapid_publica[0].name
+    VAPID_PRIVATE_PARAM     = var.vapid_private_key == "" ? "" : aws_ssm_parameter.vapid_privada[0].name
+    PUSH_SUBJECT            = module.web.url
+
   }
 }
 
@@ -343,6 +396,10 @@ module "monitoring" {
 # ---------- Salidas que usa el pipeline ----------
 output "api_url" {
   value = module.api.api_url
+}
+
+output "ws_url" {
+  value = module.api.ws_url
 }
 
 output "web_url" {

@@ -21,6 +21,7 @@ export const ModuleSchema = z.discriminatedUnion('type', [
     content: z.object({ items: z.array(z.object({ text: str(500), done: z.boolean() })).max(200) }),
   }),
   z.object({ type: z.literal('quote'), content: z.object({ text: str(5000), cite: str(200).optional() }) }),
+  z.object({ type: z.literal('image'), content: z.object({ fileId: z.string().uuid(), alt: str(300) }) }),
 ]);
 
 // Acomodo en una cuadrícula de 12 columnas, en unidades de cuadrícula. El alto es un mínimo:
@@ -52,6 +53,8 @@ export function defaultHeight(type: NoteModule['type']): number {
       return 2;
     case 'code':
       return 5;
+    case 'image':
+      return 8;
     case 'text':
     case 'quote':
     case 'checklist':
@@ -145,6 +148,15 @@ async function readAccess(db: Db, note: NoteRow, userId: string): Promise<'edit'
   return null;
 }
 
+/** Reutilizada por WebSocket: una nota en vivo respeta exactamente los permisos de lectura HTTP. */
+export async function canReadNote(db: Db, noteId: string, userId: string): Promise<boolean> {
+  try {
+    return !!(await readAccess(db, await loadNote(db, noteId), userId));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Inserta los módulos con su acomodo. Los que llegan sin acomodo van al final, a ancho completo,
  * apilados en el orden en que llegaron. `position` es el orden de lectura: (y, x), y a igualdad,
@@ -186,6 +198,8 @@ async function insertModules(db: Db, noteId: string, modules: NoteModule[]) {
 const emptyText = (): NoteModule => ({ id: randomUUID(), type: 'text', content: { text: '' } });
 
 export const noteRoutes = [
+  route({ method: 'POST', path: '/notes/:id/files', auth: 'user', body: z.object({ name: z.string().min(1).max(255), type: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']), size: z.number().int().min(1).max(5 * 1024 * 1024) }), async handler(req, deps) { const user = requireUser(req); const note = await loadNote(deps.db, idParam(req)); if (note.owner_id !== user.id || note.locked) throw forbidden('Solo el dueño puede subir archivos'); const b = req.body as { type: string; size: number }; const fileId = randomUUID(); return { fileId, uploadUrl: await deps.storage.uploadUrl(`notas/${note.id}/${fileId}`, b.type, b.size) }; } }),
+  route({ method: 'GET', path: '/notes/:id/files/:fileId', auth: 'user', async handler(req, deps) { const user = requireUser(req); const id = idParam(req); if (!(await canReadNote(deps.db, id, user.id))) throw forbidden('No tienes acceso a esta nota'); const fileId = z.string().uuid().safeParse(req.params.fileId); if (!fileId.success) throw notFound(); return { url: await deps.storage.signedUrl(`notas/${id}/${fileId.data}`, 600) }; } }),
   route({
     method: 'GET',
     path: '/notes',
@@ -463,4 +477,15 @@ export async function applyNoteWrite({ db }: Pick<Deps, 'db'>, msg: NoteWriteMes
     await insertModules(tx, msg.noteId, msg.modules);
     return 'applied';
   });
+}
+
+/** Aplica una escritura y avisa a quienes miran la nota, sin repetir la escritura si el aviso falla. */
+export async function applyAndAnnounce(deps: Pick<Deps, 'db' | 'realtime'>, msg: NoteWriteMessage) {
+  const result = await applyNoteWrite(deps, msg);
+  if (result === 'applied') {
+    await deps.realtime
+      .publish({ channel: `note:${msg.noteId}`, type: 'note.updated', data: { noteId: msg.noteId, version: msg.version } })
+      .catch(() => undefined);
+  }
+  return result;
 }

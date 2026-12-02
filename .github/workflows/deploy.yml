@@ -58,6 +58,8 @@ jobs:
         working-directory: infra/terraform/envs/aws
         env:
           TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
+          TF_VAR_vapid_public_key: ${{ secrets.VAPID_PUBLIC_KEY }}
+          TF_VAR_vapid_private_key: ${{ secrets.VAPID_PRIVATE_KEY }}
         run: |
           terraform init -input=false \
             -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
@@ -107,6 +109,7 @@ jobs:
           terraform apply -input=false tfplan
           {
             echo "API_URL=$(terraform output -raw api_url)"
+            echo "WS_URL=$(terraform output -raw ws_url)"
             echo "WEB_URL=$(terraform output -raw web_url)"
             echo "WEB_BUCKET=$(terraform output -raw web_bucket)"
             echo "CF_ID=$(terraform output -raw cloudfront_id)"
@@ -128,6 +131,7 @@ jobs:
         working-directory: web
         env:
           VITE_API_URL: ${{ env.API_URL }}
+          VITE_WS_URL: ${{ env.WS_URL }}
           VITE_AUTH_MODE: ${{ env.AUTH_MODE }}
           VITE_COGNITO_DOMAIN: ${{ env.COGNITO_DOMAIN }}
           VITE_COGNITO_CLIENT_ID: ${{ env.COGNITO_CLIENT_ID }}

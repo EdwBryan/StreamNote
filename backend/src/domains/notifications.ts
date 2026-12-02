@@ -23,6 +23,7 @@ export async function notify(deps: Deps, userIds: string[], n: Notice) {
     const item = { userId, sk: `${createdAt}#${id}`, id, createdAt, read: false, ...n };
     await deps.notifications.put(item);
     await deps.realtime.publish({ channel: `user:${userId}`, type: 'notification', data: item }).catch(() => undefined);
+    await deps.push.send(userId, { title: n.title, body: n.body, link: n.link }).catch(() => undefined);
   }
 }
 
@@ -90,6 +91,16 @@ export async function handleDomainEvent(deps: Deps, type: string, d: D) {
         link: `/notes/${d.noteId}`,
       });
     }
+    case 'NoteCommented':
+      if (d.ownerId !== d.authorId) {
+        return notify(deps, [d.ownerId], {
+          type,
+          title: `${d.authorName} comentó «${d.noteTitle}»`,
+          body: 'Abre la nota para ver el comentario.',
+          link: `/notes/${d.noteId}`,
+        });
+      }
+      return;
     case 'RecordingReady':
       return notify(deps, [d.hostId, ...(await managerIds(deps.db, d.communityId))], {
         type,

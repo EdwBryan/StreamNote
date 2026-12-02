@@ -433,7 +433,7 @@ data "aws_iam_policy_document" "deploy_datos" {
     actions = [
       "s3:CreateBucket", "s3:DeleteBucket", "s3:ListBucket", "s3:ListBucketVersions",
       "s3:GetBucket*", "s3:PutBucketPolicy", "s3:DeleteBucketPolicy", "s3:PutBucketPublicAccessBlock",
-      "s3:PutBucketTagging", "s3:GetAccelerateConfiguration", "s3:GetLifecycleConfiguration",
+      "s3:PutBucketTagging", "s3:PutBucketCORS", "s3:GetAccelerateConfiguration", "s3:GetLifecycleConfiguration",
       "s3:PutLifecycleConfiguration", "s3:GetReplicationConfiguration",
       "s3:GetEncryptionConfiguration", "s3:PutEncryptionConfiguration", "s3:PutBucketVersioning",
     ]
@@ -474,7 +474,7 @@ data "aws_iam_policy_document" "deploy_datos" {
 
 # Lo que protege el stack: WAF, alarmas y respaldos
 data "aws_iam_policy_document" "deploy_proteccion" {
-  #checkov:skip=CKV_AWS_356:DescribeAlarms, backup-storage:MountCapsule y tag:GetResources no aceptan ARN.
+  #checkov:skip=CKV_AWS_356:DescribeAlarms, backup-storage:MountCapsule, tag:GetResources y ssm:DescribeParameters no aceptan ARN.
   statement {
     sid = "Waf"
     actions = [
@@ -501,6 +501,20 @@ data "aws_iam_policy_document" "deploy_proteccion" {
     sid       = "TagsLeer"
     actions   = ["tag:GetResources"]
     resources = ["*"] # la API de etiquetas no acepta ARN
+  }
+  # Llaves VAPID de Web Push en Parameter Store
+  statement {
+    sid = "ParametrosVapid"
+    actions = [
+      "ssm:PutParameter", "ssm:GetParameter", "ssm:GetParameters", "ssm:DeleteParameter",
+      "ssm:AddTagsToResource", "ssm:RemoveTagsFromResource", "ssm:ListTagsForResource",
+    ]
+    resources = ["arn:aws:ssm:${local.region}:${local.account}:parameter/${local.prefix}-*"]
+  }
+  statement {
+    sid       = "ParametrosListar"
+    actions   = ["ssm:DescribeParameters"]
+    resources = ["*"] # DescribeParameters no acepta ARN
   }
   statement {
     sid = "AvisosSns"

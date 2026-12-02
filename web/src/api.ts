@@ -3,6 +3,7 @@ import type { FileItem, FolderRow } from './files';
 import { esperaAntesDeReintentar } from './reintento';
 
 export const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:4000';
+const WS_URL = (import.meta.env.VITE_WS_URL as string | undefined) ?? `${API_URL.replace(/^http/, 'ws')}/ws`;
 
 export interface User {
   id: string;
@@ -10,7 +11,7 @@ export interface User {
   name: string;
 }
 
-export type ModuleType = 'text' | 'heading' | 'code' | 'checklist' | 'quote';
+export type ModuleType = 'text' | 'heading' | 'code' | 'checklist' | 'quote' | 'image';
 // Acomodo en la cuadrícula de 12 columnas, en unidades de cuadrícula
 export interface ModuleLayout {
   x: number;
@@ -148,6 +149,7 @@ class Realtime {
   private channels = new Map<string, number>();
   private retry = 0;
   private timer: number | undefined;
+  private pingTimer: number | undefined;
   private wanted = false;
   connected = false;
   private statusListeners = new Set<(c: boolean) => void>();
@@ -160,6 +162,7 @@ class Realtime {
   stop() {
     this.wanted = false;
     clearTimeout(this.timer);
+    clearInterval(this.pingTimer);
     const ws = this.ws;
     this.ws = null;
     ws?.close();
@@ -167,12 +170,15 @@ class Realtime {
 
   private open() {
     if (!token || !this.wanted || this.ws) return;
-    const ws = new WebSocket(`${API_URL.replace(/^http/, 'ws')}/ws?token=${encodeURIComponent(token)}`);
+    const ws = new WebSocket(`${WS_URL}?token=${encodeURIComponent(token)}`);
     this.ws = ws;
     ws.onopen = () => {
       this.retry = 0;
       this.setConnected(true);
       for (const ch of this.channels.keys()) ws.send(JSON.stringify({ type: 'subscribe', channel: ch }));
+      this.pingTimer = window.setInterval(() => {
+        if (this.ws === ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }));
+      }, 5 * 60_000);
     };
     ws.onmessage = (e) => {
       if (this.ws !== ws) return;
@@ -183,6 +189,7 @@ class Realtime {
       // Una conexión vieja que se cierra no debe abrir otra si ya hay una nueva
       if (this.ws !== ws) return;
       this.ws = null;
+      clearInterval(this.pingTimer);
       this.setConnected(false);
       if (!this.wanted) return;
       const delay = Math.min(15000, 500 * 2 ** this.retry++);
