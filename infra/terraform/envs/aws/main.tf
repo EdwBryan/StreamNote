@@ -328,6 +328,7 @@ resource "aws_iam_role" "scheduler" {
 }
 
 resource "aws_iam_role_policy" "scheduler" {
+  name = "${local.prefix}-scheduler"
   role = aws_iam_role.scheduler.id
   policy = jsonencode({
     Version   = "2012-10-17"
