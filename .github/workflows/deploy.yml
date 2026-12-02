@@ -151,6 +151,11 @@ jobs:
           estado=$(curl -s -o /dev/null -w "%{http_code}" "$API_URL/me")
           echo "GET /me sin token: $estado (se espera 401)"
           test "$estado" = 401
+          # El navegador pregunta con OPTIONS antes de cada llamada: si no recibe 2xx, la web no conecta
+          estado=$(curl -s -o /dev/null -w "%{http_code}" -X OPTIONS "$API_URL/me" \
+            -H "Origin: $WEB_URL" -H "Access-Control-Request-Method: GET" -H "Access-Control-Request-Headers: authorization")
+          echo "OPTIONS /me (preflight): $estado (se espera 2xx)"
+          case "$estado" in 2??) ;; *) exit 1 ;; esac
 
       - name: Resumen
         run: |
