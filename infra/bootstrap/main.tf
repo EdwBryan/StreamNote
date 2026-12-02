@@ -113,7 +113,8 @@ resource "aws_iam_role" "github_deploy" {
 # 4) Mínimo privilegio: solo lo que el stack de dev crea, acotado por ARN donde la API lo permite.
 #    Va en dos políticas porque una administrada admite como máximo 6144 caracteres.
 data "aws_iam_policy_document" "deploy_app" {
-  #checkov:skip=CKV_AWS_356:DescribeAlarms, backup-storage:MountCapsule, tag:GetResources y ssm:DescribeParameters no aceptan ARN.
+  #checkov:skip=CKV_AWS_356:Crear un pool de Cognito, consultar su dominio, consultar un mapping de cola ya borrado y entregar logs de API Gateway no aceptan ARN; esas acciones van con "*".
+  # --- Estado de Terraform: solo la llave del laboratorio y su lock ---
   statement {
     sid       = "StateList"
     actions   = ["s3:ListBucket"]
@@ -473,7 +474,7 @@ data "aws_iam_policy_document" "deploy_datos" {
 
 # Lo que protege el stack: WAF, alarmas y respaldos
 data "aws_iam_policy_document" "deploy_proteccion" {
-  #checkov:skip=CKV_AWS_356:DescribeAlarms, backup-storage:MountCapsule y tag:GetResources no aceptan ARN.
+  #checkov:skip=CKV_AWS_356:DescribeAlarms, backup-storage:MountCapsule, tag:GetResources y ssm:DescribeParameters no aceptan ARN.
   statement {
     sid = "Waf"
     actions = [
