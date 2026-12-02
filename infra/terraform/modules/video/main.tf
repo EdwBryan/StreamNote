@@ -81,8 +81,10 @@ resource "aws_ivs_recording_configuration" "this" {
     }
   }
 
+  # El provider no deja usar DISABLED: una miniatura por minuto, que expira con la grabación
   thumbnail_configuration {
-    recording_mode = "DISABLED"
+    recording_mode          = "INTERVAL"
+    target_interval_seconds = 60
   }
 }
 
