@@ -47,6 +47,29 @@ variable "web_origins" {
   type = list(string)
 }
 
+variable "jwt_issuer" {
+  description = "Emisor de los tokens de Cognito. Vacío = sin authorizer (auth_mode local)"
+  type        = string
+  default     = ""
+}
+
+variable "jwt_audience" {
+  description = "Client ID de Cognito que acepta el authorizer"
+  type        = list(string)
+  default     = []
+}
+
+variable "social_table_arn" {
+  description = "Tabla social: comentarios, reacciones, suscripciones push y conexiones WebSocket"
+  type        = string
+}
+
+variable "vapid_parameter_arns" {
+  description = "ARN de las llaves VAPID en Parameter Store (Web Push). Vacío = sin Web Push"
+  type        = list(string)
+  default     = []
+}
+
 variable "ffmpeg_layer_arn" {
   description = "Capa de Lambda con ffmpeg/ffprobe en /opt/bin, para media-jobs"
   type        = string
@@ -95,18 +118,42 @@ locals {
     notificaciones = [
       { Effect = "Allow", Action = ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], Resource = var.table_arn },
     ]
+    social = [
+      { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:BatchWriteItem"], Resource = var.social_table_arn },
+    ]
+    vapid = length(var.vapid_parameter_arns) == 0 ? [] : [
+      { Effect = "Allow", Action = "ssm:GetParameter", Resource = var.vapid_parameter_arns },
+    ]
+    websocket = [
+      { Effect = "Allow", Action = "execute-api:ManageConnections", Resource = "${aws_apigatewayv2_api.ws.execution_arn}/*" },
+    ]
     grabaciones = [
       { Effect = "Allow", Action = ["s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:PutObjectTagging"], Resource = "${var.bucket_arn}/*" },
+    ]
+    archivos = [
+      { Effect = "Allow", Action = ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"], Resource = "${var.bucket_arn}/notas/*" },
     ]
   }
 
   functions = {
     identidad      = { timeout = 15, memory = 512, permisos = ["db"] }
     comunidades    = { timeout = 15, memory = 512, permisos = ["db", "eventos"] }
-    notas          = { timeout = 30, memory = 512, permisos = ["db", "eventos", "cola_notas"] }
+    notas          = { timeout = 30, memory = 512, permisos = ["db", "eventos", "cola_notas", "social", "websocket", "archivos"] }
     tareas         = { timeout = 15, memory = 512, permisos = ["db", "recordatorios"] }
-    notificaciones = { timeout = 20, memory = 512, permisos = ["db", "eventos", "cola_eventos", "recordatorios", "notificaciones"] }
+    notificaciones = { timeout = 20, memory = 512, permisos = ["db", "eventos", "cola_eventos", "recordatorios", "notificaciones", "social", "vapid", "websocket"] }
     streaming      = { timeout = 300, memory = 2048, permisos = ["db", "eventos", "cola_media", "recordatorios", "grabaciones"] }
+  }
+
+  # Tope de ejecuciones a la vez de cada Lambda (de las 1 000 de la cuenta). Es un freno de gasto:
+  # si una entra en un bucle, no se come la cuenta entera, y la alarma de throttles avisa.
+  # Dos ambientes (dev y prod) reservan 620; AWS exige dejar al menos 100 sin reservar.
+  topes = {
+    identidad      = 50
+    comunidades    = 50
+    notas          = 100 # la más usada: abrir, guardar y compartir apuntes
+    tareas         = 50
+    notificaciones = 50
+    streaming      = 10 # cada una usa 2 GB y hasta 5 minutos con ffmpeg
   }
 
   # Qué cola lee cada dominio
@@ -118,6 +165,7 @@ locals {
 
   # Qué Lambda atiende cada ruta de la API. API Gateway elige la ruta más específica.
   rutas = {
+    "ANY /push/{proxy+}"               = "notificaciones"
     "ANY /auth/{proxy+}"               = "identidad"
     "ANY /me"                          = "identidad"
     "ANY /communities"                 = "comunidades"
@@ -154,6 +202,7 @@ resource "aws_iam_role_policy_attachment" "logs" {
 
 resource "aws_iam_role_policy" "app" {
   for_each = local.functions
+  name     = "${var.prefix}-lambda-${each.key}"
   role     = aws_iam_role.lambda[each.key].id
   policy = jsonencode({
     Version   = "2012-10-17"
@@ -161,10 +210,18 @@ resource "aws_iam_role_policy" "app" {
   })
 }
 
+# Logs de cada Lambda. Sin esto, Lambda crea el grupo sola: sin vencimiento y fuera de Terraform,
+# así que el destroy no lo borra.
+resource "aws_cloudwatch_log_group" "lambda" {
+  #checkov:skip=CKV_AWS_158:Cifrado con la llave de CloudWatch; una llave propia cuesta 1 USD al mes.
+  for_each          = local.functions
+  name              = "/aws/lambda/${var.prefix}-${each.key}"
+  retention_in_days = 365
+}
+
 resource "aws_lambda_function" "this" {
   #checkov:skip=CKV_AWS_117:Las Lambdas van fuera de la VPC (diagrama, etiqueta 9): así no necesitan NAT.
   #checkov:skip=CKV_AWS_116:Ninguna se invoca en modo asíncrono: la API espera la respuesta y las colas ya tienen su DLQ.
-  #checkov:skip=CKV_AWS_115:La cuenta tiene 10 ejecuciones a la vez y AWS exige dejar 10 libres, así que no se puede reservar. Pendiente: pedir el aumento de cuota.
   #checkov:skip=CKV_AWS_173:Las variables se cifran con la llave de Lambda; la clave de Aurora no está aquí, está en Secrets Manager.
   #checkov:skip=CKV_AWS_272:Solo el pipeline puede subir código (rol por OIDC y rama protegida); firmar el código no está en el diagrama.
   #checkov:skip=CKV_AWS_50:Las trazas de X-Ray no están en el diagrama; los logs de cada Lambda van a CloudWatch.
@@ -179,10 +236,17 @@ resource "aws_lambda_function" "this" {
   filename         = data.archive_file.bundle.output_path
   source_code_hash = data.archive_file.bundle.output_base64sha256
   layers           = each.key == "streaming" && var.ffmpeg_layer_arn != "" ? [var.ffmpeg_layer_arn] : []
+  depends_on       = [aws_cloudwatch_log_group.lambda] # el grupo existe antes de que la Lambda escriba
 
   environment {
-    variables = merge(var.environment, each.key == "streaming" ? { PATH = "/opt/bin:/usr/local/bin:/usr/bin:/bin" } : {})
+    variables = merge(
+      var.environment,
+      { WS_ENDPOINT = "${replace(aws_apigatewayv2_api.ws.api_endpoint, "wss://", "https://")}/${var.prefix}" },
+      each.key == "streaming" ? { PATH = "/opt/bin:/usr/local/bin:/usr/bin:/bin" } : {},
+    )
   }
+
+  reserved_concurrent_executions = local.topes[each.key] # ver local.topes
 }
 
 resource "aws_lambda_event_source_mapping" "queues" {
@@ -215,12 +279,42 @@ resource "aws_apigatewayv2_integration" "http" {
   payload_format_version = "2.0"
 }
 
+# Authorizer de Cognito: API Gateway revisa el token antes de llamar a la Lambda.
+# Un pedido sin token válido recibe 401 y no gasta una ejecución de Lambda.
+resource "aws_apigatewayv2_authorizer" "cognito" {
+  count            = var.jwt_issuer == "" ? 0 : 1
+  api_id           = aws_apigatewayv2_api.http.id
+  name             = "${var.prefix}-cognito"
+  authorizer_type  = "JWT"
+  identity_sources = ["$request.header.Authorization"]
+  jwt_configuration {
+    issuer   = var.jwt_issuer
+    audience = var.jwt_audience
+  }
+}
+
+locals {
+  # Rutas sin token de Cognito: el inicio de sesión local y las internas (que piden su propio secreto)
+  rutas_publicas = ["ANY /auth/{proxy+}", "ANY /internal/{proxy+}"]
+
+  # Un método por ruta: con ANY, el OPTIONS del navegador caía en el authorizer y recibía 401.
+  # Sin ruta para OPTIONS, API Gateway responde el preflight solo, con los encabezados CORS.
+  rutas_por_metodo = merge([
+    for ruta, funcion in local.rutas : {
+      for metodo in ["GET", "POST", "PUT", "PATCH", "DELETE"] :
+      replace(ruta, "ANY ", "${metodo} ") => { funcion = funcion, publica = contains(local.rutas_publicas, ruta) }
+    }
+  ]...)
+}
+
 resource "aws_apigatewayv2_route" "this" {
-  #checkov:skip=CKV_AWS_309:Cada Lambda valida el token en las rutas que lo piden; el authorizer de Cognito en API Gateway es fase 2.
-  for_each  = local.rutas
-  api_id    = aws_apigatewayv2_api.http.id
-  route_key = each.key
-  target    = "integrations/${aws_apigatewayv2_integration.http[each.value].id}"
+  #checkov:skip=CKV_AWS_309:Todas las rutas usan el authorizer de Cognito, salvo /auth (inicio de sesión) e /internal (secreto propio).
+  for_each           = local.rutas_por_metodo
+  api_id             = aws_apigatewayv2_api.http.id
+  route_key          = each.key
+  target             = "integrations/${aws_apigatewayv2_integration.http[each.value.funcion].id}"
+  authorization_type = var.jwt_issuer == "" || each.value.publica ? "NONE" : "JWT"
+  authorizer_id      = var.jwt_issuer == "" || each.value.publica ? null : aws_apigatewayv2_authorizer.cognito[0].id
 }
 
 # Logs de acceso de la API: quién llamó, a qué ruta y qué respondió
@@ -256,10 +350,61 @@ resource "aws_lambda_permission" "apigw" {
   source_arn    = "${aws_apigatewayv2_api.http.execution_arn}/*/*"
 }
 
+# ---------- WebSocket: tiempo real (avisos y notas en vivo) ----------
+resource "aws_apigatewayv2_api" "ws" {
+  name                       = "${var.prefix}-ws"
+  protocol_type              = "WEBSOCKET"
+  route_selection_expression = "$request.body.type"
+}
+
+resource "aws_apigatewayv2_integration" "ws" {
+  api_id           = aws_apigatewayv2_api.ws.id
+  integration_type = "AWS_PROXY"
+  integration_uri  = aws_lambda_function.this["notas"].invoke_arn
+}
+
+resource "aws_apigatewayv2_route" "ws" {
+  #checkov:skip=CKV_AWS_309:Las API WebSocket validan el token en la Lambda durante $connect.
+  for_each  = toset(["$connect", "$disconnect", "$default"])
+  api_id    = aws_apigatewayv2_api.ws.id
+  route_key = each.key
+  target    = "integrations/${aws_apigatewayv2_integration.ws.id}"
+}
+
+resource "aws_apigatewayv2_stage" "ws" {
+  #checkov:skip=CKV2_AWS_51:Los navegadores no presentan certificado de cliente; cada conexión valida su token.
+  #checkov:skip=CKV_AWS_76:Los logs de cada conexión quedan en la Lambda notas.
+  api_id      = aws_apigatewayv2_api.ws.id
+  name        = var.prefix
+  auto_deploy = true
+
+  default_route_settings {
+    throttling_burst_limit = 100
+    throttling_rate_limit  = 50
+  }
+}
+
+resource "aws_lambda_permission" "ws" {
+  statement_id  = "AllowApiGatewayWebSocket"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.this["notas"].function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.ws.execution_arn}/*/*"
+}
+
 output "api_url" {
   value = aws_apigatewayv2_api.http.api_endpoint
 }
 
 output "api_id" {
   value = aws_apigatewayv2_api.http.id
+}
+
+# Nombre de cada Lambda, para sus alarmas (módulo monitoring)
+output "function_names" {
+  value = { for k, f in aws_lambda_function.this : k => f.function_name }
+}
+
+output "ws_url" {
+  value = aws_apigatewayv2_stage.ws.invoke_url
 }

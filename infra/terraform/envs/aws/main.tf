@@ -5,9 +5,9 @@
 #   terraform init -backend-config=backend.hcl   (copia backend.hcl.example)
 #   terraform plan -var-file=dev.tfvars
 #
-# Lo aplica el pipeline (.github/workflows/deploy.yml) según la rama:
-#   develop -> dev   |   qa -> qa   |   main -> prod
-# Pendiente: adaptador de Amazon IVS (MEDIA_PROVIDER=ivs), IVS Chat, Web Push, WAF, monitoreo.
+# Lo aplica el pipeline (.github/workflows/deploy.yml): development → dev y main → prod, los dos
+# con aprobación. qa no despliega. destroy.yml borra el ambiente que se elija.
+# Pendiente (fase 2): adaptador de Amazon IVS (MEDIA_PROVIDER=ivs) e IVS Chat.
 
 terraform {
   required_version = ">= 1.10"
@@ -34,10 +34,89 @@ terraform {
   }
 }
 
+# Etiquetas de costo (FinOps, «informar»): todo recurso lleva proyecto, entorno y servicio.
+# Cada módulo recibe su propio proveedor con su «servicio», así los recursos nuevos la heredan
+# solos. Cost Explorer y los presupuestos separan el gasto con estas etiquetas.
+locals {
+  etiquetas = { proyecto = "streamnote", entorno = var.stage }
+}
+
 provider "aws" {
   region = "us-east-1"
   default_tags {
-    tags = { proyecto = "streamnote", entorno = var.stage }
+    tags = merge(local.etiquetas, { servicio = "plataforma" }) # lo que está en este archivo y no en un módulo
+  }
+}
+
+provider "aws" {
+  alias  = "red"
+  region = "us-east-1"
+  default_tags {
+    tags = merge(local.etiquetas, { servicio = "red" })
+  }
+}
+
+provider "aws" {
+  alias  = "web"
+  region = "us-east-1"
+  default_tags {
+    tags = merge(local.etiquetas, { servicio = "web" })
+  }
+}
+
+provider "aws" {
+  alias  = "mensajeria"
+  region = "us-east-1"
+  default_tags {
+    tags = merge(local.etiquetas, { servicio = "mensajeria" })
+  }
+}
+
+provider "aws" {
+  alias  = "almacenamiento"
+  region = "us-east-1"
+  default_tags {
+    tags = merge(local.etiquetas, { servicio = "almacenamiento" })
+  }
+}
+
+provider "aws" {
+  alias  = "notificaciones"
+  region = "us-east-1"
+  default_tags {
+    tags = merge(local.etiquetas, { servicio = "notificaciones" })
+  }
+}
+
+provider "aws" {
+  alias  = "base_de_datos"
+  region = "us-east-1"
+  default_tags {
+    tags = merge(local.etiquetas, { servicio = "base-de-datos" })
+  }
+}
+
+provider "aws" {
+  alias  = "respaldos"
+  region = "us-east-1"
+  default_tags {
+    tags = merge(local.etiquetas, { servicio = "respaldos" })
+  }
+}
+
+provider "aws" {
+  alias  = "api"
+  region = "us-east-1"
+  default_tags {
+    tags = merge(local.etiquetas, { servicio = "api" })
+  }
+}
+
+provider "aws" {
+  alias  = "monitoreo"
+  region = "us-east-1"
+  default_tags {
+    tags = merge(local.etiquetas, { servicio = "monitoreo" })
   }
 }
 
@@ -68,6 +147,31 @@ variable "db_with_reader" {
   default     = true
 }
 
+variable "db_min_acu" {
+  description = "Mínimo de Aurora. 0 = se pausa sola y tarda ~15 s en despertar"
+  type        = number
+  default     = 0
+}
+
+variable "backup_retention_days" {
+  description = "Días que AWS Backup guarda cada copia"
+  type        = number
+  default     = 730
+}
+
+variable "vapid_public_key" {
+  description = "Llave pública VAPID de Web Push (secreto VAPID_PUBLIC_KEY de GitHub); vacío = sin Web Push"
+  type        = string
+  default     = ""
+}
+
+variable "vapid_private_key" {
+  description = "Llave privada VAPID de Web Push (secreto VAPID_PRIVATE_KEY de GitHub)"
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
 variable "alert_email" {
   description = "Correo que recibe las alarmas (secreto ALERT_EMAIL de GitHub)"
   type        = string
@@ -89,46 +193,87 @@ locals {
 }
 
 module "network" {
-  source = "../../modules/network"
-  prefix = local.prefix
+  source    = "../../modules/network"
+  providers = { aws = aws.red }
+  prefix    = local.prefix
 }
 
 module "web" {
   source        = "../../modules/web"
+  providers     = { aws = aws.web }
   prefix        = local.bucket_prefix
   force_destroy = !var.is_prod
 }
 
 module "messaging" {
-  source = "../../modules/messaging"
-  prefix = local.prefix
+  source    = "../../modules/messaging"
+  providers = { aws = aws.mensajeria }
+  prefix    = local.prefix
 }
 
 module "storage" {
   source        = "../../modules/storage"
+  providers     = { aws = aws.almacenamiento }
   prefix        = local.bucket_prefix
   force_destroy = !var.is_prod
 }
 
+resource "aws_s3_bucket_cors_configuration" "archivos" {
+  bucket = module.storage.bucket_name
+  cors_rule {
+    allowed_methods = ["PUT"]
+    allowed_origins = [module.web.url]
+    allowed_headers = ["*"]
+    max_age_seconds = 3000
+  }
+}
+
 module "notifications" {
-  source = "../../modules/notifications"
-  prefix = local.prefix
+  source    = "../../modules/notifications"
+  providers = { aws = aws.notificaciones }
+  prefix    = local.prefix
+}
+
+module "social" {
+  source    = "../../modules/social"
+  providers = { aws = aws.notificaciones }
+  prefix    = local.prefix
+}
+
+# Llaves VAPID de Web Push (diagrama: Parameter Store). Solo se crean si el pipeline las recibe.
+resource "aws_ssm_parameter" "vapid_publica" {
+  #checkov:skip=CKV2_AWS_34:Es la llave pública: la recibe cualquier navegador, así que cifrarla no protege nada.
+  count = var.vapid_public_key == "" ? 0 : 1
+  name  = "${local.prefix}-vapid-publica"
+  type  = "String"
+  value = var.vapid_public_key
+}
+resource "aws_ssm_parameter" "vapid_privada" {
+  #checkov:skip=CKV_AWS_337:Cifrada con la llave de AWS (aws/ssm); una llave propia cuesta 1 USD al mes.
+  count = var.vapid_private_key == "" ? 0 : 1
+  name  = "${local.prefix}-vapid-privada"
+  type  = "SecureString"
+  value = var.vapid_private_key
 }
 
 module "database" {
   source              = "../../modules/database"
+  providers           = { aws = aws.base_de_datos }
   prefix              = local.prefix
   vpc_id              = module.network.vpc_id
   subnet_ids          = module.network.private_subnet_ids
   with_reader         = var.db_with_reader
+  min_acu             = var.db_min_acu
   deletion_protection = var.is_prod
 }
 
 module "backup" {
-  source        = "../../modules/backup"
-  prefix        = local.prefix
-  resource_arns = [module.database.cluster_arn, module.notifications.table_arn]
-  force_destroy = !var.is_prod
+  source         = "../../modules/backup"
+  providers      = { aws = aws.respaldos }
+  prefix         = local.prefix
+  resource_arns  = [module.database.cluster_arn, module.notifications.table_arn]
+  force_destroy  = !var.is_prod
+  retention_days = var.backup_retention_days
 }
 
 # Firma de los tokens del login de desarrollo (solo se usa con auth_mode = local).
@@ -141,6 +286,7 @@ resource "random_password" "jwt" {
 # ---------- Cognito (inicio de sesión; el proveedor de Google se agrega con sus credenciales) ----------
 resource "aws_cognito_user_pool" "this" {
   name                     = "${local.prefix}-users"
+  tags                     = { servicio = "identidad" }
   auto_verified_attributes = ["email"]
   username_attributes      = ["email"]
 }
@@ -155,6 +301,20 @@ resource "aws_cognito_user_pool_client" "web" {
   supported_identity_providers         = ["COGNITO"] # agregar "Google" al configurar el IdP
   callback_urls                        = [module.web.url]
   logout_urls                          = [module.web.url]
+
+  # El token de identidad dura 12 horas (por defecto 1): la sesión no se corta en plena clase
+  id_token_validity = 12
+  token_validity_units {
+    id_token = "hours"
+  }
+}
+
+# Página de inicio de sesión que aloja Cognito (hosted UI clásica, sin diseño propio).
+# El prefijo es único por región entre todas las cuentas de AWS: si ya está tomado, cámbialo.
+resource "aws_cognito_user_pool_domain" "this" {
+  domain                = "${local.prefix}-upao"
+  user_pool_id          = aws_cognito_user_pool.this.id
+  managed_login_version = 1
 }
 
 # ---------- EventBridge Scheduler: deja los recordatorios en la cola de eventos ----------
@@ -170,10 +330,12 @@ data "aws_iam_policy_document" "scheduler_assume" {
 
 resource "aws_iam_role" "scheduler" {
   name               = "${local.prefix}-scheduler"
+  tags               = { servicio = "notificaciones" } # los recordatorios terminan como avisos
   assume_role_policy = data.aws_iam_policy_document.scheduler_assume.json
 }
 
 resource "aws_iam_role_policy" "scheduler" {
+  name = "${local.prefix}-scheduler"
   role = aws_iam_role.scheduler.id
   policy = jsonencode({
     Version   = "2012-10-17"
@@ -182,19 +344,23 @@ resource "aws_iam_role_policy" "scheduler" {
 }
 
 module "api" {
-  source             = "../../modules/api"
-  prefix             = local.prefix
-  bundle_dir         = "${path.root}/../../../../backend/dist/lambda"
-  queue_arns         = module.messaging.queue_arns
-  event_bus_arn      = module.messaging.event_bus_arn
-  bucket_arn         = module.storage.bucket_arn
-  table_arn          = module.notifications.table_arn
-  db_cluster_arn     = module.database.cluster_arn
-  db_secret_arn      = module.database.secret_arn
-  scheduler_role_arn = aws_iam_role.scheduler.arn
-  web_origins        = [module.web.url]
-  ffmpeg_layer_arn   = var.ffmpeg_layer_arn
-
+  source               = "../../modules/api"
+  providers            = { aws = aws.api }
+  prefix               = local.prefix
+  bundle_dir           = "${path.root}/../../../../backend/dist/lambda"
+  queue_arns           = module.messaging.queue_arns
+  event_bus_arn        = module.messaging.event_bus_arn
+  bucket_arn           = module.storage.bucket_arn
+  table_arn            = module.notifications.table_arn
+  db_cluster_arn       = module.database.cluster_arn
+  db_secret_arn        = module.database.secret_arn
+  scheduler_role_arn   = aws_iam_role.scheduler.arn
+  web_origins          = [module.web.url]
+  ffmpeg_layer_arn     = var.ffmpeg_layer_arn
+  jwt_issuer           = var.auth_mode == "cognito" ? "https://${aws_cognito_user_pool.this.endpoint}" : ""
+  jwt_audience         = [aws_cognito_user_pool_client.web.id]
+  social_table_arn     = module.social.table_arn
+  vapid_parameter_arns = concat(aws_ssm_parameter.vapid_publica[*].arn, aws_ssm_parameter.vapid_privada[*].arn)
   environment = {
     STAGE                   = var.stage
     AUTH_MODE               = var.auth_mode
@@ -214,22 +380,34 @@ module "api" {
     SCHEDULER_TARGET_ARN    = module.messaging.queue_arns["domain-events"]
     SCHEDULER_ROLE_ARN      = aws_iam_role.scheduler.arn
     MEDIA_PROVIDER          = "ivs"
-    REALTIME_MODE           = "none"
+    REALTIME_MODE           = "websocket"
     EMULATE_S3_LIFECYCLE    = "false"
     WEB_ORIGIN              = module.web.url
+    SOCIAL_TABLE            = module.social.table_name
+    VAPID_PUBLIC_PARAM      = var.vapid_public_key == "" ? "" : aws_ssm_parameter.vapid_publica[0].name
+    VAPID_PRIVATE_PARAM     = var.vapid_private_key == "" ? "" : aws_ssm_parameter.vapid_privada[0].name
+    PUSH_SUBJECT            = module.web.url
+
   }
 }
 
 module "monitoring" {
-  source      = "../../modules/monitoring"
-  prefix      = local.prefix
-  api_id      = module.api.api_id
-  alert_email = var.alert_email
+  source         = "../../modules/monitoring"
+  providers      = { aws = aws.monitoreo }
+  prefix         = local.prefix
+  api_id         = module.api.api_id
+  dlq_names      = module.messaging.dlq_names
+  function_names = module.api.function_names
+  alert_email    = var.alert_email
 }
 
 # ---------- Salidas que usa el pipeline ----------
 output "api_url" {
   value = module.api.api_url
+}
+
+output "ws_url" {
+  value = module.api.ws_url
 }
 
 output "web_url" {
@@ -258,6 +436,11 @@ output "cognito_user_pool_id" {
 
 output "cognito_client_id" {
   value = aws_cognito_user_pool_client.web.id
+}
+
+# Dirección de la página de inicio de sesión (la web la recibe al compilarse)
+output "cognito_domain" {
+  value = "${aws_cognito_user_pool_domain.this.domain}.auth.us-east-1.amazoncognito.com"
 }
 
 output "auth_mode" {

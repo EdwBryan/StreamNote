@@ -21,7 +21,10 @@ import {
   type Layout,
   type LayoutItem,
 } from 'react-grid-layout';
-import { api, type NoteModule, type ModuleType } from '../api';
+import { api, realtime, type NoteModule, type ModuleType } from '../api';
+import { subirImagen } from '../archivos';
+import { Comments } from './Comments';
+import { Reactions } from './Reactions';
 import {
   GRID_COLS,
   ROW_PX,
@@ -80,6 +83,7 @@ const blank: Record<ModuleType, () => any> = {
   code: () => ({ code: '', language: 'python' }),
   checklist: () => ({ items: [{ text: '', done: false }] }),
   quote: () => ({ text: '', cite: '' }),
+  image: () => ({ fileId: '', alt: '' }),
 };
 
 const typeNames: Record<ModuleType, string> = {
@@ -88,6 +92,7 @@ const typeNames: Record<ModuleType, string> = {
   code: 'Código',
   checklist: 'Lista',
   quote: 'Cita',
+  image: 'Imagen',
 };
 
 const statusText: Record<Status, string> = {
@@ -122,7 +127,7 @@ function sameIds(a: Layout, b: Layout): boolean {
 }
 
 export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEditor({ noteId, onShare, compact, onTitle }, ref) {
-  const [loaded, setLoaded] = useState<{ canEdit: boolean; author?: string } | null>(null);
+  const [loaded, setLoaded] = useState<{ canEdit: boolean; author?: string; isOwner?: boolean } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [modules, setModules] = useState<NoteModule[]>([]);
@@ -132,6 +137,8 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
   // Alto del contenido de cada módulo, en filas. Solo sirve para dibujar: nunca se guarda.
   const [measured, setMeasured] = useState<Record<string, number>>({});
   const [notice, setNotice] = useState(false);
+  const [watchers, setWatchers] = useState<string[]>([]);
+  const [liveError, setLiveError] = useState<string | null>(null);
 
   const version = useRef(0);
   const latest = useRef({ title: '', modules: [] as NoteModule[] });
@@ -199,7 +206,7 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
           latest.current = { title: snap.title, modules: mods };
           setTitle(snap.title);
           setModules(mods);
-          setLoaded({ canEdit: n.canEdit, author: n.author });
+          setLoaded({ canEdit: n.canEdit, author: n.author, isOwner: n.isOwner });
           dirty.current = true;
           setStatus('pending');
           window.clearTimeout(timer.current);
@@ -212,7 +219,7 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
         latest.current = { title: n.title, modules: mods };
         setTitle(n.title);
         setModules(mods);
-        setLoaded({ canEdit: n.canEdit, author: n.author });
+        setLoaded({ canEdit: n.canEdit, author: n.author, isOwner: n.isOwner });
       })
       .catch((e) => alive && setLoadError(e.message));
     return () => {
@@ -221,6 +228,42 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
   }, [noteId]);
 
   useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
+
+  // Las personas que solo leen no guardan cambios: si llega una versión más nueva, vuelven a cargarla.
+  useEffect(() => {
+    const channel = `note:${noteId}`;
+    const unsubscribe = realtime.subscribe(channel);
+    const unlisten = realtime.listen((message) => {
+      if (message.channel !== channel) return;
+      if (message.type === 'note.presence') {
+        const names = (message.data as { names?: unknown }).names;
+        setWatchers(Array.isArray(names) ? names.filter((name): name is string => typeof name === 'string') : []);
+        return;
+      }
+      if (message.type === 'error' && (message.data as { code?: string }).code === 'note_full') {
+        setLiveError('Esta nota ya tiene 6 personas mirando.');
+        return;
+      }
+      if (message.type !== 'note.updated' || loaded?.canEdit) return;
+      const remoteVersion = Number((message.data as { version?: unknown }).version);
+      if (!Number.isFinite(remoteVersion) || remoteVersion <= version.current) return;
+      void api<any>('GET', `/notes/${noteId}`)
+        .then((note) => {
+          if (note.version <= version.current) return;
+          const modules = readingOrder(withLayouts(note.modules));
+          version.current = note.version;
+          latest.current = { title: note.title, modules };
+          setTitle(note.title);
+          setModules(modules);
+          setLoaded({ canEdit: note.canEdit, author: note.author, isOwner: note.isOwner });
+        })
+        .catch(() => undefined);
+    });
+    return () => {
+      unlisten();
+      unsubscribe();
+    };
+  }, [noteId, loaded?.canEdit]);
 
   useEffect(() => {
     if (loaded) onTitleRef.current?.(title);
@@ -275,7 +318,12 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
     commit({ modules: readingOrder([...current, { ...m, layout: placeAtBottom(current, m.type) }]) });
   };
 
-  const add = (type: ModuleType) => append({ id: crypto.randomUUID(), type, content: blank[type]() });
+  const add = (type: ModuleType) => {
+    if (type !== 'image') return append({ id: crypto.randomUUID(), type, content: blank[type]() });
+    const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/png,image/jpeg,image/gif,image/webp';
+    input.onchange = async () => { const file = input.files?.[0]; if (!file) return; try { append({ id: crypto.randomUUID(), type, content: { fileId: await subirImagen(noteId, file), alt: '' } }); } catch (e) { setLoadError(e instanceof Error ? e.message : 'No se pudo subir la imagen'); } };
+    input.click();
+  };
 
   // «Antes» / «Después»: la alternativa con teclado al arrastre, en orden de lectura
   const move = (index: number, delta: number) => {
@@ -350,7 +398,7 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
     >
       <MeasuredBox id={m.id} onRows={onRows}>
         {m.sourceAuthor && <span className="highlight-tag">de {m.sourceAuthor}</span>}
-        {editable ? <ModuleInput m={m} onChange={(c) => setModule(m.id, c)} /> : <ModuleView m={m} />}
+        {editable ? <ModuleInput m={m} noteId={noteId} onChange={(c) => setModule(m.id, c)} /> : <ModuleView m={m} noteId={noteId} />}
         {editable && (
           <div className="module-tools">
             <span className="module-drag" title="Arrastrar" aria-hidden="true">
@@ -362,7 +410,7 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
             <button type="button" onClick={() => move(i, 1)} disabled={i === modules.length - 1} aria-label="Mover el módulo después" title="Después">
               Después
             </button>
-            {onShare && (
+            {onShare && m.type !== 'image' && (
               <button type="button" className="share" onClick={() => share(m)} disabled={sharing === m.id}>
                 {sharedIds.has(m.id) ? 'Compartido' : sharing === m.id ? 'Compartiendo…' : 'Compartir en el directo'}
               </button>
@@ -502,6 +550,9 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
         )}
       </div>
 
+      {watchers.length > 0 && <p className="muted">Viendo ahora: {watchers.join(', ')}</p>}
+      {liveError && <p className="error">{liveError}</p>}
+
       {!editable && (
         <p className="readonly-notice" role="status">
           {notice && 'Solo lectura: copia la nota para editarla'}
@@ -509,6 +560,8 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
       )}
 
       {modules.length ? <GridFrame>{grid}</GridFrame> : <p className="muted empty-note">Esta nota está vacía.</p>}
+      <Reactions noteId={noteId} />
+      <Comments noteId={noteId} isOwner={loaded.isOwner ?? false} />
 
       {editable && (
         <div className="add-bar" role="group" aria-label="Agregar módulo">
@@ -592,7 +645,7 @@ function AutoTextarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
   return <textarea ref={el} {...props} />;
 }
 
-function ModuleInput({ m, onChange }: { m: NoteModule; onChange: (c: any) => void }) {
+function ModuleInput({ m, noteId, onChange }: { m: NoteModule; noteId: string; onChange: (c: any) => void }) {
   const c = m.content;
   switch (m.type) {
     case 'heading':
@@ -640,10 +693,17 @@ function ModuleInput({ m, onChange }: { m: NoteModule; onChange: (c: any) => voi
           ))}
         </ul>
       );
+    case 'image':
+      return (
+        <div>
+          <NoteImage noteId={noteId} fileId={c.fileId} alt={c.alt} />
+          <input value={c.alt} placeholder="Texto alternativo" onChange={(e) => onChange({ ...c, alt: e.target.value })} />
+        </div>
+      );
   }
 }
 
-export function ModuleView({ m }: { m: Pick<NoteModule, 'type' | 'content'> }) {
+export function ModuleView({ m, noteId }: { m: Pick<NoteModule, 'type' | 'content'>; noteId?: string }) {
   const c = m.content;
   switch (m.type) {
     case 'heading':
@@ -673,5 +733,19 @@ export function ModuleView({ m }: { m: Pick<NoteModule, 'type' | 'content'> }) {
           ))}
         </ul>
       );
+    case 'image':
+      // Sin nota (un módulo compartido en un directo) no hay de dónde pedir el archivo
+      return noteId ? <NoteImage noteId={noteId} fileId={c.fileId} alt={c.alt} /> : <span className="muted">Imagen{c.alt ? `: ${c.alt}` : ''}</span>;
   }
+}
+
+function NoteImage({ noteId, fileId, alt }: { noteId: string; fileId: string; alt: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!fileId) return;
+    api<{ url: string }>('GET', `/notes/${noteId}/files/${fileId}`)
+      .then((r) => setUrl(r.url))
+      .catch(() => setUrl(null));
+  }, [noteId, fileId]);
+  return url ? <img src={url} alt={alt} style={{ maxWidth: '100%' }} /> : <span className="muted">Cargando imagen…</span>;
 }

@@ -4,6 +4,8 @@
 //        notificaciones como Web Push; esta interfaz es el punto de cambio.
 import type { WebSocket } from 'ws';
 import type { Config } from '../config.js';
+import { ApiGatewayManagementApiClient, PostToConnectionCommand } from '@aws-sdk/client-apigatewaymanagementapi';
+import type { SocialStore } from './social.js';
 
 export interface RealtimeMessage {
   channel: string; // 'user:<id>' | 'stream:<id>'
@@ -61,4 +63,29 @@ export class HttpRelay implements Realtime {
 /** Sin canal en tiempo real (AWS hasta conectar IVS Chat y Web Push): los avisos quedan en DynamoDB. */
 export class NoRealtime implements Realtime {
   async publish() {}
+}
+
+/** AWS: manda avisos y cambios de notas a las conexiones WebSocket del canal. */
+export class WebSocketRealtime implements Realtime {
+  private client: ApiGatewayManagementApiClient;
+
+  constructor(cfg: Config, private social: SocialStore) {
+    this.client = new ApiGatewayManagementApiClient({ region: cfg.aws.region, endpoint: cfg.realtime.wsEndpoint });
+  }
+
+  async publish(msg: RealtimeMessage) {
+    // Los eventos de stream usan el canal local/IVS; la API WebSocket solo mueve avisos y notas.
+    if (!/^(user|note):/.test(msg.channel)) return;
+    const connections = await this.social.connections(msg.channel);
+    await Promise.all(connections.map((connection) => this.sendTo(connection.connectionId, msg)));
+  }
+
+  async sendTo(connectionId: string, msg: unknown) {
+    try {
+      await this.client.send(new PostToConnectionCommand({ ConnectionId: connectionId, Data: Buffer.from(JSON.stringify(msg)) }));
+    } catch (e) {
+      if ((e as { name?: string }).name === 'GoneException') await this.social.dropConnection(connectionId);
+      else throw e;
+    }
+  }
 }

@@ -1,7 +1,9 @@
 // Cliente de la API y del canal en tiempo real.
 import type { FileItem, FolderRow } from './files';
+import { esperaAntesDeReintentar } from './reintento';
 
 export const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:4000';
+const WS_URL = (import.meta.env.VITE_WS_URL as string | undefined) ?? `${API_URL.replace(/^http/, 'ws')}/ws`;
 
 export interface User {
   id: string;
@@ -9,7 +11,7 @@ export interface User {
   name: string;
 }
 
-export type ModuleType = 'text' | 'heading' | 'code' | 'checklist' | 'quote';
+export type ModuleType = 'text' | 'heading' | 'code' | 'checklist' | 'quote' | 'image';
 // Acomodo en la cuadrícula de 12 columnas, en unidades de cuadrícula
 export interface ModuleLayout {
   x: number;
@@ -84,22 +86,53 @@ export const getToken = () => token;
 let onUnauthorized: () => void = () => {};
 export const handleUnauthorized = (fn: () => void) => (onUnauthorized = fn);
 
+// Aviso «Despertando la base de datos…»: cuántas peticiones están esperando a que Aurora despierte.
+// App se suscribe con onDespertando, igual que con realtime.onStatus.
+let esperando = 0;
+const avisos = new Set<(despertando: boolean) => void>();
+export function onDespertando(fn: (despertando: boolean) => void) {
+  avisos.add(fn);
+  return () => void avisos.delete(fn);
+}
+function avisar(delta: 1 | -1) {
+  const antes = esperando > 0;
+  esperando += delta;
+  if (antes !== esperando > 0) avisos.forEach((fn) => fn(esperando > 0));
+}
+
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
-  let res: Response;
+  let avisando = false;
   try {
-    res = await fetch(`${API_URL}${path}`, {
-      method,
-      headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-  } catch {
-    throw new ApiError(0, 'No hay conexión con el servidor');
+    for (let intento = 0; ; intento++) {
+      let res: Response;
+      try {
+        res = await fetch(`${API_URL}${path}`, {
+          method,
+          headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        });
+      } catch {
+        throw new ApiError(0, 'No hay conexión con el servidor');
+      }
+      const text = await res.text();
+      const data = text ? JSON.parse(text) : null;
+      // Aurora estaba pausada y la consulta no se ejecutó: esperar y repetir es seguro
+      const espera = esperaAntesDeReintentar(res.status, data, intento);
+      if (espera !== null) {
+        if (!avisando) {
+          avisando = true;
+          avisar(1);
+        }
+        await new Promise((r) => setTimeout(r, espera));
+        continue;
+      }
+      if (res.status === 401 && token) onUnauthorized();
+      if (!res.ok) throw new ApiError(res.status, data?.message ?? `Error ${res.status}`);
+      return data as T;
+    }
+  } finally {
+    if (avisando) avisar(-1);
   }
-  const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
-  if (res.status === 401 && token) onUnauthorized();
-  if (!res.ok) throw new ApiError(res.status, data?.message ?? `Error ${res.status}`);
-  return data as T;
 }
 
 // ---------- Tiempo real ----------
@@ -116,6 +149,7 @@ class Realtime {
   private channels = new Map<string, number>();
   private retry = 0;
   private timer: number | undefined;
+  private pingTimer: number | undefined;
   private wanted = false;
   connected = false;
   private statusListeners = new Set<(c: boolean) => void>();
@@ -128,6 +162,7 @@ class Realtime {
   stop() {
     this.wanted = false;
     clearTimeout(this.timer);
+    clearInterval(this.pingTimer);
     const ws = this.ws;
     this.ws = null;
     ws?.close();
@@ -135,12 +170,15 @@ class Realtime {
 
   private open() {
     if (!token || !this.wanted || this.ws) return;
-    const ws = new WebSocket(`${API_URL.replace(/^http/, 'ws')}/ws?token=${encodeURIComponent(token)}`);
+    const ws = new WebSocket(`${WS_URL}?token=${encodeURIComponent(token)}`);
     this.ws = ws;
     ws.onopen = () => {
       this.retry = 0;
       this.setConnected(true);
       for (const ch of this.channels.keys()) ws.send(JSON.stringify({ type: 'subscribe', channel: ch }));
+      this.pingTimer = window.setInterval(() => {
+        if (this.ws === ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }));
+      }, 5 * 60_000);
     };
     ws.onmessage = (e) => {
       if (this.ws !== ws) return;
@@ -151,6 +189,7 @@ class Realtime {
       // Una conexión vieja que se cierra no debe abrir otra si ya hay una nueva
       if (this.ws !== ws) return;
       this.ws = null;
+      clearInterval(this.pingTimer);
       this.setConnected(false);
       if (!this.wanted) return;
       const delay = Math.min(15000, 500 * 2 ** this.retry++);
