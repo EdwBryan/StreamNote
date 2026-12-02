@@ -336,22 +336,23 @@ resource "aws_iam_role_policy" "scheduler" {
 }
 
 module "api" {
-  source             = "../../modules/api"
-  providers          = { aws = aws.api }
-  prefix             = local.prefix
-  bundle_dir         = "${path.root}/../../../../backend/dist/lambda"
-  queue_arns         = module.messaging.queue_arns
-  event_bus_arn      = module.messaging.event_bus_arn
-  bucket_arn         = module.storage.bucket_arn
-  table_arn          = module.notifications.table_arn
-  db_cluster_arn     = module.database.cluster_arn
-  db_secret_arn      = module.database.secret_arn
-  scheduler_role_arn = aws_iam_role.scheduler.arn
-  web_origins        = [module.web.url]
-  ffmpeg_layer_arn   = var.ffmpeg_layer_arn
-  jwt_issuer         = var.auth_mode == "cognito" ? "https://${aws_cognito_user_pool.this.endpoint}" : ""
-  jwt_audience       = [aws_cognito_user_pool_client.web.id]
-  social_table_arn   = module.social.table_arn
+  source               = "../../modules/api"
+  providers            = { aws = aws.api }
+  prefix               = local.prefix
+  bundle_dir           = "${path.root}/../../../../backend/dist/lambda"
+  queue_arns           = module.messaging.queue_arns
+  event_bus_arn        = module.messaging.event_bus_arn
+  bucket_arn           = module.storage.bucket_arn
+  table_arn            = module.notifications.table_arn
+  db_cluster_arn       = module.database.cluster_arn
+  db_secret_arn        = module.database.secret_arn
+  scheduler_role_arn   = aws_iam_role.scheduler.arn
+  web_origins          = [module.web.url]
+  ffmpeg_layer_arn     = var.ffmpeg_layer_arn
+  jwt_issuer           = var.auth_mode == "cognito" ? "https://${aws_cognito_user_pool.this.endpoint}" : ""
+  jwt_audience         = [aws_cognito_user_pool_client.web.id]
+  social_table_arn     = module.social.table_arn
+  vapid_parameter_arns = concat(aws_ssm_parameter.vapid_publica[*].arn, aws_ssm_parameter.vapid_privada[*].arn)
   environment = {
     STAGE                   = var.stage
     AUTH_MODE               = var.auth_mode
