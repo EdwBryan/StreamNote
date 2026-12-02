@@ -3,12 +3,12 @@
 //   http          ← API Gateway HTTP API (payload 2.0)
 //   noteWrites    ← SQS note-writes      (ReportBatchItemFailures)
 //   domainEvents  ← SQS domain-events    (destino de la regla de EventBridge y de Scheduler)
-//   mediaJobs     ← SQS media-jobs       (en AWS lo llena la regla "IVS Recording State Change")
+//   mediaJobs     ← SQS media-jobs       (en AWS la llena la regla "IVS Recording State Change")
 import { buildDeps } from '../app/deps.js';
 import { execute, matchRoute } from '../app/router.js';
 import { applyAndAnnounce } from '../domains/notes.js';
 import { handleDomainEvent } from '../domains/notifications.js';
-import { processRecording } from '../domains/streams.js';
+import { processRecording, registerIvsRecording } from '../domains/streams.js';
 import { alConectar, alDesconectar, alRecibir } from '../domains/live.js';
 import { eachRecord, type SqsEvent } from '../core/lote.js';
 
@@ -29,7 +29,6 @@ interface WsEvent {
 }
 
 // Se crean una vez por contenedor de Lambda y se reutilizan entre invocaciones
-// (realtime 'relay' queda sin uso en AWS hasta conectar IVS Chat / Web Push)
 const deps = buildDeps({ realtime: 'relay' });
 
 export async function http(event: HttpEvent) {
@@ -53,7 +52,8 @@ export async function http(event: HttpEvent) {
 
 export const noteWrites = (event: SqsEvent) => eachRecord(event, (m) => applyAndAnnounce(deps, m));
 export const domainEvents = (event: SqsEvent) => eachRecord(event, (e) => handleDomainEvent(deps, e['detail-type'], e.detail));
-export const mediaJobs = (event: SqsEvent) => eachRecord(event, (j) => processRecording(deps, j.streamId));
+export const mediaJobs = (event: SqsEvent) =>
+  eachRecord(event, (j) => (j.kind === 'ivs-recording-end' ? registerIvsRecording(deps, j) : processRecording(deps, j.streamId)));
 
 // Entrada única de las Lambdas por dominio: si el evento viene de una cola, la cola decide qué hacer
 export async function ws(event: WsEvent) {
