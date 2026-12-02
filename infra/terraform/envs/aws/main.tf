@@ -5,9 +5,9 @@
 #   terraform init -backend-config=backend.hcl   (copia backend.hcl.example)
 #   terraform plan -var-file=dev.tfvars
 #
-# Lo aplica el pipeline (.github/workflows/deploy.yml) con cada merge a development, solo en dev:
-# qa y main no despliegan, para no pagar tres ambientes. destroy.yml lo borra a mano.
-# Pendiente (fase 2): adaptador de Amazon IVS (MEDIA_PROVIDER=ivs), IVS Chat y Web Push.
+# Lo aplica el pipeline (.github/workflows/deploy.yml): development → dev y main → prod, los dos
+# con aprobación. qa no despliega. destroy.yml borra el ambiente que se elija.
+# Pendiente (fase 2): adaptador de Amazon IVS (MEDIA_PROVIDER=ivs) e IVS Chat.
 
 terraform {
   required_version = ">= 1.10"
@@ -147,6 +147,12 @@ variable "db_with_reader" {
   default     = true
 }
 
+variable "db_min_acu" {
+  description = "Mínimo de Aurora. 0 = se pausa sola y tarda ~15 s en despertar"
+  type        = number
+  default     = 0
+}
+
 variable "backup_retention_days" {
   description = "Días que AWS Backup guarda cada copia"
   type        = number
@@ -257,6 +263,7 @@ module "database" {
   vpc_id              = module.network.vpc_id
   subnet_ids          = module.network.private_subnet_ids
   with_reader         = var.db_with_reader
+  min_acu             = var.db_min_acu
   deletion_protection = var.is_prod
 }
 
