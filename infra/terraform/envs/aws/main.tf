@@ -7,7 +7,6 @@
 #
 # Lo aplica el pipeline (.github/workflows/deploy.yml): development → dev y main → prod, los dos
 # con aprobación. qa no despliega. destroy.yml borra el ambiente que se elija.
-# Pendiente (fase 2): adaptador de Amazon IVS (MEDIA_PROVIDER=ivs) e IVS Chat.
 
 terraform {
   required_version = ">= 1.10"
@@ -23,6 +22,10 @@ terraform {
     random = {
       source  = "hashicorp/random"
       version = "~> 3.6"
+    }
+    tls = {
+      source  = "hashicorp/tls"
+      version = "~> 4.0"
     }
   }
 
@@ -120,6 +123,14 @@ provider "aws" {
   }
 }
 
+provider "aws" {
+  alias  = "video"
+  region = "us-east-1"
+  default_tags {
+    tags = merge(local.etiquetas, { servicio = "video" })
+  }
+}
+
 variable "stage" {
   description = "dev, qa o prod"
   type        = string
@@ -179,11 +190,6 @@ variable "alert_email" {
   sensitive   = true
 }
 
-variable "ffmpeg_layer_arn" {
-  type    = string
-  default = ""
-}
-
 data "aws_caller_identity" "me" {}
 
 locals {
@@ -203,6 +209,7 @@ module "web" {
   providers     = { aws = aws.web }
   prefix        = local.bucket_prefix
   force_destroy = !var.is_prod
+  grabaciones   = { domain = module.storage.bucket_domain, key_group_id = module.video.cloudfront_key_group_id }
 }
 
 module "messaging" {
@@ -212,10 +219,19 @@ module "messaging" {
 }
 
 module "storage" {
-  source        = "../../modules/storage"
-  providers     = { aws = aws.almacenamiento }
-  prefix        = local.bucket_prefix
-  force_destroy = !var.is_prod
+  source         = "../../modules/storage"
+  providers      = { aws = aws.almacenamiento }
+  prefix         = local.bucket_prefix
+  force_destroy  = !var.is_prod
+  cloudfront_arn = module.web.distribution_arn
+}
+
+module "video" {
+  source           = "../../modules/video"
+  providers        = { aws = aws.video }
+  prefix           = local.prefix
+  bucket_name      = module.storage.bucket_name
+  media_jobs_queue = { arn = module.messaging.queue_arns["media-jobs"], url = module.messaging.queue_urls["media-jobs"] }
 }
 
 resource "aws_s3_bucket_cors_configuration" "archivos" {
@@ -356,11 +372,18 @@ module "api" {
   db_secret_arn        = module.database.secret_arn
   scheduler_role_arn   = aws_iam_role.scheduler.arn
   web_origins          = [module.web.url]
-  ffmpeg_layer_arn     = var.ffmpeg_layer_arn
+  stage                = var.stage
   jwt_issuer           = var.auth_mode == "cognito" ? "https://${aws_cognito_user_pool.this.endpoint}" : ""
   jwt_audience         = [aws_cognito_user_pool_client.web.id]
   social_table_arn     = module.social.table_arn
   vapid_parameter_arns = concat(aws_ssm_parameter.vapid_publica[*].arn, aws_ssm_parameter.vapid_privada[*].arn)
+  video = {
+    recording_configuration_arn = module.video.recording_configuration_arn
+    arn_canales                 = module.video.arn_canales
+    arn_claves                  = module.video.arn_claves
+    arn_salas                   = module.video.arn_salas
+    parameter_arns              = module.video.parameter_arns
+  }
   environment = {
     STAGE                   = var.stage
     AUTH_MODE               = var.auth_mode
@@ -380,6 +403,12 @@ module "api" {
     SCHEDULER_TARGET_ARN    = module.messaging.queue_arns["domain-events"]
     SCHEDULER_ROLE_ARN      = aws_iam_role.scheduler.arn
     MEDIA_PROVIDER          = "ivs"
+    IVS_PREFIX              = local.prefix
+    IVS_TAGS                = jsonencode(merge(local.etiquetas, { servicio = "video" }))
+    IVS_RECORDING_CONFIG    = module.video.recording_configuration_arn
+    IVS_PLAYBACK_KEY_PARAM  = module.video.llave_reproduccion_param
+    RECORDINGS_KEY_PARAM    = module.video.llave_grabaciones_param
+    RECORDINGS_KEY_PAIR_ID  = module.video.cloudfront_key_pair_id
     REALTIME_MODE           = "websocket"
     EMULATE_S3_LIFECYCLE    = "false"
     WEB_ORIGIN              = module.web.url

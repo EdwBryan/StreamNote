@@ -6,7 +6,7 @@ Apuntes modulares, comunidades con permisos y clases en vivo donde los participa
 
 ![Diagrama de arquitectura de StreamNote en AWS](docs/arquitectura/diagrama.png)
 
-Es el diseño completo. El video con Amazon IVS, la edición en vivo y los avisos push todavía se están construyendo. Para editar el diagrama, abre `docs/arquitectura/diagrama.excalidraw` en [excalidraw.com](https://excalidraw.com) (menú → Abrir).
+Es el diseño completo. Para editar el diagrama, abre `docs/arquitectura/diagrama.excalidraw` en [excalidraw.com](https://excalidraw.com) (menú → Abrir).
 
 ## Arrancar en local
 
@@ -40,7 +40,7 @@ Para probar los dos roles a la vez, entra con un correo en una ventana normal y 
 | SQS, EventBridge, S3, DynamoDB | moto (emulador de AWS) | Solo `AWS_ENDPOINT_URL` |
 | EventBridge Scheduler | El worker revisa la tabla cada 10 s | `SCHEDULER_MODE=poll` o `eventbridge` |
 | Cognito con Google | `/auth/dev-login` | `AUTH_MODE=local` o `cognito` |
-| Amazon IVS + grabación a S3 | MediaMTX (WebRTC WHIP/WHEP) + ffmpeg | `MEDIA_PROVIDER` (adaptador de IVS pendiente) |
+| Amazon IVS + grabación a S3 | MediaMTX (WebRTC WHIP/WHEP) + ffmpeg | `MEDIA_PROVIDER=mediamtx` o `ivs` |
 | IVS Chat y Web Push | WebSocket de la API | Interfaz `Realtime` |
 | Ciclo de vida de S3 | El worker borra lo provisional vencido | `EMULATE_S3_LIFECYCLE` |
 
@@ -119,7 +119,4 @@ npm --prefix web run dev
 
 Lo que falta para producción:
 
-- Adaptador de **Amazon IVS** que implemente la interfaz `MediaServer` ([media.ts](backend/src/core/media.ts)). Mientras no exista, las rutas de video responden 501 y el resto de la app funciona.
-- **IVS Chat** para el chat y los módulos compartidos (eventos `SendEvent`), y **Web Push** para los avisos. Hoy en AWS los avisos quedan en DynamoDB sin empujarse.
-- Una capa de Lambda con **ffmpeg** para `media-jobs`.
 - La web en **S3 + CloudFront** (`npm --prefix web run build`).

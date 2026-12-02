@@ -116,7 +116,7 @@ resource "aws_iam_role" "github_deploy" {
 }
 
 # 4) Mínimo privilegio: solo lo que el stack de cada ambiente crea, acotado por ARN donde la API lo permite.
-#    Va en dos políticas porque una administrada admite como máximo 6144 caracteres.
+#    Va en varias políticas porque una administrada admite como máximo 6144 caracteres.
 data "aws_iam_policy_document" "deploy_app" {
   for_each = local.ambientes
   #checkov:skip=CKV_AWS_356:Crear un pool de Cognito, consultar su dominio, consultar un mapping de cola ya borrado y entregar logs de API Gateway no aceptan ARN; esas acciones van con "*".
@@ -479,6 +479,68 @@ data "aws_iam_policy_document" "deploy_datos" {
   }
 }
 
+# Video en vivo: Amazon IVS, el aviso de fin de grabación y las llaves de CloudFront.
+# Los ID de IVS son aleatorios: se acota a la cuenta y los nombres llevan el prefijo del ambiente.
+data "aws_iam_policy_document" "deploy_video" {
+  for_each = local.ambientes
+  #checkov:skip=CKV_AWS_356:Listar canales y salas de IVS y manejar llaves de CloudFront no aceptan ARN; esas acciones van con "*".
+
+  statement {
+    sid = "Ivs"
+    actions = [
+      "ivs:CreateRecordingConfiguration", "ivs:GetRecordingConfiguration", "ivs:DeleteRecordingConfiguration",
+      "ivs:ImportPlaybackKeyPair", "ivs:GetPlaybackKeyPair", "ivs:DeletePlaybackKeyPair",
+      "ivs:TagResource", "ivs:UntagResource", "ivs:ListTagsForResource",
+    ]
+    resources = [
+      "arn:aws:ivs:${local.region}:${local.account}:recording-configuration/*",
+      "arn:aws:ivs:${local.region}:${local.account}:playback-key/*",
+    ]
+  }
+  # IVS escribe en S3 con su rol vinculado, que se crea con la primera configuración de grabación
+  statement {
+    sid       = "IvsServiceLinkedRole"
+    actions   = ["iam:CreateServiceLinkedRole"]
+    resources = ["arn:aws:iam::${local.account}:role/aws-service-role/ivs.amazonaws.com/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:AWSServiceName"
+      values   = ["ivs.amazonaws.com"]
+    }
+  }
+  # El destroy borra los canales y las salas que creó la Lambda (Terraform no los conoce)
+  statement {
+    sid       = "IvsListar"
+    actions   = ["ivs:ListChannels", "ivschat:ListRooms"]
+    resources = ["*"] # List no acepta ARN
+  }
+  statement {
+    sid     = "IvsBorrarCanales"
+    actions = ["ivs:DeleteChannel", "ivs:StopStream", "ivschat:DeleteRoom"]
+    resources = [
+      "arn:aws:ivs:${local.region}:${local.account}:channel/*",
+      "arn:aws:ivschat:${local.region}:${local.account}:room/*",
+    ]
+  }
+  statement {
+    sid = "ReglaGrabaciones"
+    actions = [
+      "events:PutRule", "events:DeleteRule", "events:DescribeRule",
+      "events:PutTargets", "events:RemoveTargets", "events:ListTargetsByRule",
+      "events:TagResource", "events:UntagResource", "events:ListTagsForResource",
+    ]
+    resources = ["arn:aws:events:${local.region}:${local.account}:rule/${each.value.prefix}-*"]
+  }
+  statement {
+    sid = "LlavesCloudFront"
+    actions = [
+      "cloudfront:CreatePublicKey", "cloudfront:GetPublicKey", "cloudfront:UpdatePublicKey", "cloudfront:DeletePublicKey",
+      "cloudfront:CreateKeyGroup", "cloudfront:GetKeyGroup", "cloudfront:UpdateKeyGroup", "cloudfront:DeleteKeyGroup",
+    ]
+    resources = ["*"] # las llaves y los grupos de CloudFront no aceptan ARN
+  }
+}
+
 # Lo que protege el stack: WAF, alarmas y respaldos
 data "aws_iam_policy_document" "deploy_proteccion" {
   for_each = local.ambientes
@@ -602,6 +664,7 @@ locals {
       "${a}-app"        = { ambiente = a, pieza = "app", json = data.aws_iam_policy_document.deploy_app[a].json }
       "${a}-datos"      = { ambiente = a, pieza = "datos", json = data.aws_iam_policy_document.deploy_datos[a].json }
       "${a}-proteccion" = { ambiente = a, pieza = "proteccion", json = data.aws_iam_policy_document.deploy_proteccion[a].json }
+      "${a}-video"      = { ambiente = a, pieza = "video", json = data.aws_iam_policy_document.deploy_video[a].json }
     }
   ]...)
 }

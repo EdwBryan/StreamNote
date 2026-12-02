@@ -58,11 +58,16 @@ async function endSession(deps: Deps, sessionId: string, reason: string) {
   );
   if (!ended.length) return false;
   const s = ended[0];
-  await deps.queue.send(deps.cfg.resources.mediaJobsQueueUrl, { kind: 'process-recording', streamId: s.id });
+  // Con IVS no hace falta: la grabación se registra cuando IVS avisa que terminó
+  if (!deps.media.announcesRecordings) await deps.queue.send(deps.cfg.resources.mediaJobsQueueUrl, { kind: 'process-recording', streamId: s.id });
   await deps.realtime.publish({ channel: `stream:${s.id}`, type: 'stream.ended', data: { reason } }).catch(() => undefined);
   await deps.bus.publish('StreamEnded', { streamId: s.id, communityId: s.community_id, reason });
   return true;
 }
+
+const isHls = (key: string) => key.endsWith('.m3u8');
+// ivs/v1/<cuenta>/<canal>/<fecha>/<id>/media/hls/master.m3u8 → ivs/v1/<cuenta>/<canal>/<fecha>/<id>
+const recordingPrefix = (key: string) => key.slice(0, key.indexOf('/media/'));
 
 function storageTier(status: string, createdAt: Date) {
   if (status === 'provisional') return 'S3 Standard (provisional)';
@@ -88,18 +93,16 @@ export const streamRoutes = [
       const communityId = idParam(req);
       const m = await requireMember(deps.db, communityId, user.id);
       if (!m.can_stream) throw forbidden('Necesitas que el creador de la comunidad te dé permiso para transmitir');
-      const live = await deps.db.one('SELECT id FROM stream_sessions WHERE community_id = :c::uuid AND host_id = :u::uuid AND status = :st', {
-        c: communityId,
-        u: user.id,
-        st: 'live',
-      });
-      if (live) throw conflict('Ya tienes un directo en curso en esta comunidad');
+      // Cada anfitrión tiene un solo canal, así que un solo directo a la vez
+      const live = await deps.db.one('SELECT id FROM stream_sessions WHERE host_id = :u::uuid AND status = :st', { u: user.id, st: 'live' });
+      if (live) throw conflict('Ya tienes un directo en curso');
       const id = randomUUID();
+      const path = await deps.media.pathFor(user.id, id);
       const { title } = req.body as z.infer<typeof StartStream>;
       const session = await deps.db.one<Session>(
         `INSERT INTO stream_sessions (id, community_id, host_id, title, status, media_path)
          VALUES (:id::uuid, :c::uuid, :u::uuid, :title, 'live', :path) RETURNING *`,
-        { id, c: communityId, u: user.id, title, path: `s_${id.replaceAll('-', '')}` },
+        { id, c: communityId, u: user.id, title, path },
       );
       const c = await getCommunity(deps.db, communityId);
       await deps.bus.publish('StreamStarted', {
@@ -159,8 +162,9 @@ export const streamRoutes = [
         canManage: isHost || isManager(m),
         publishing: state?.publishing ?? false,
         viewers: state?.viewers ?? 0,
-        publishUrl: live && isHost ? deps.media.publishUrl(s.media_path, await mediaToken(deps, s.media_path, user.id, 'publish')) : null,
-        playback: live ? deps.media.playUrls(s.media_path, await mediaToken(deps, s.media_path, user.id, 'read')) : null,
+        publish: live && isHost ? await deps.media.publish(s.media_path, await mediaToken(deps, s.media_path, user.id, 'publish')) : null,
+        playback: live ? await deps.media.play(s.media_path, await mediaToken(deps, s.media_path, user.id, 'read')) : null,
+        chat: deps.cfg.media.provider === 'ivs' ? 'ivs' : 'relay',
       };
     },
   }),
@@ -222,7 +226,23 @@ export const streamRoutes = [
     },
   }),
 
-  // Chat efímero (en AWS: IVS Chat, sin persistencia)
+  // En AWS el chat es IVS Chat: el navegador se conecta directo con este token
+  route({
+    method: 'POST',
+    path: '/streams/:id/chat/token',
+    auth: 'user',
+    async handler(req, deps) {
+      const user = requireUser(req);
+      const s = await loadSession(deps.db, idParam(req));
+      if (s.status !== 'live') throw badRequest('El directo ya terminó');
+      if (!(await canView(deps.db, s.community_id, user.id))) throw forbidden();
+      const token = await deps.media.chatToken(s.media_path, { id: user.id, name: user.name });
+      if (!token) throw notFound('El chat de este directo va por la app');
+      return token;
+    },
+  }),
+
+  // Chat efímero por el WebSocket de la app (en local)
   route({
     method: 'POST',
     path: '/streams/:id/chat',
@@ -257,21 +277,28 @@ export const streamRoutes = [
         { c: id },
       );
       return Promise.all(
-        rows.map(async (r) => ({
-          id: r.id,
-          streamId: r.stream_id,
-          title: r.title,
-          host: r.host,
-          status: r.status,
-          durationSeconds: r.duration_s,
-          sizeBytes: Number(r.size_bytes),
-          createdAt: r.created_at,
-          expiresAt: r.expires_at,
-          storageTier: storageTier(r.status, new Date(r.created_at)),
-          canKeep: r.status === 'provisional' && (r.host_id === user.id || isManager(m)),
-          videoUrl: await deps.storage.signedUrl(r.video_key),
-          audioUrl: r.audio_key ? await deps.storage.signedUrl(r.audio_key) : null,
-        })),
+        rows.map(async (r) => {
+          // Las de IVS son HLS y se ven por CloudFront con cookies firmadas; las locales, MP4 de S3
+          const hls = isHls(r.video_key);
+          const url = (key: string) => (hls ? Promise.resolve(`${deps.cfg.webOrigin}/${key}`) : deps.storage.signedUrl(key));
+          return {
+            id: r.id,
+            streamId: r.stream_id,
+            title: r.title,
+            host: r.host,
+            status: r.status,
+            durationSeconds: r.duration_s,
+            sizeBytes: Number(r.size_bytes),
+            createdAt: r.created_at,
+            expiresAt: r.expires_at,
+            storageTier: storageTier(r.status, new Date(r.created_at)),
+            canKeep: r.status === 'provisional' && (r.host_id === user.id || isManager(m)),
+            hls,
+            cookies: hls ? await deps.media.recordingCookies(recordingPrefix(r.video_key)) : null,
+            videoUrl: await url(r.video_key),
+            audioUrl: r.audio_key ? await url(r.audio_key) : null,
+          };
+        }),
       );
     },
   }),
@@ -291,8 +318,11 @@ export const streamRoutes = [
       if (r.host_id !== user.id && !isManager(m)) throw forbidden('Solo quien transmitió o un moderador puede conservar la grabación');
       if (r.status === 'kept') return { ok: true };
       const tags = { estado: 'conservada' };
-      await deps.storage.setTags(r.video_key, tags);
-      if (r.audio_key) await deps.storage.setTags(r.audio_key, tags);
+      if (isHls(r.video_key)) await deps.storage.setTagsUnder(recordingPrefix(r.video_key), tags);
+      else {
+        await deps.storage.setTags(r.video_key, tags);
+        if (r.audio_key) await deps.storage.setTags(r.audio_key, tags);
+      }
       await deps.db.query(
         `UPDATE recordings SET status = 'kept', expires_at = NULL, kept_by = :u::uuid, kept_at = now() WHERE id = :id::uuid`,
         { u: user.id, id: r.id },
@@ -432,37 +462,11 @@ export async function processRecording(deps: Deps, streamId: string) {
     await deps.storage.uploadFile(`${prefix}/video.mp4`, video, 'video/mp4', tags);
     if (audio) await deps.storage.uploadFile(`${prefix}/audio.m4a`, audio, 'audio/mp4', tags);
 
-    const hours = deps.cfg.recordings.provisionalHours;
-    const expiresAt = new Date(Date.now() + hours * 3_600_000);
-    const rec = await deps.db.one<{ id: string }>(
-      `INSERT INTO recordings (stream_id, community_id, video_key, audio_key, duration_s, size_bytes, status, expires_at)
-       VALUES (:s::uuid, :c::uuid, :v, :a, :d, :size, 'provisional', :exp) RETURNING id`,
-      {
-        s: s.id,
-        c: s.community_id,
-        v: `${prefix}/video.mp4`,
-        a: audio ? `${prefix}/audio.m4a` : null,
-        d: info.duration,
-        size: (await stat(video)).size,
-        exp: expiresAt,
-      },
-    );
-    // Aviso al anfitrión antes del borrado (24 h antes, o a mitad de plazo si es más corto)
-    const warnAt = new Date(expiresAt.getTime() - Math.min(24 * 3_600_000, (hours * 3_600_000) / 2));
-    const reminder = await deps.db.one<{ id: string }>(
-      `INSERT INTO reminders (user_id, title, fire_at, kind, ref_id)
-       VALUES (:u::uuid, :t, :at, 'recording_expiry', :r::uuid) RETURNING id`,
-      { u: s.host_id, t: `La grabación «${s.title}» se borrará pronto si no la conservas`, at: warnAt, r: rec!.id },
-    );
-    await deps.scheduler.schedule(reminder!.id, warnAt);
-    await deps.db.query(`UPDATE stream_sessions SET recording = 'ready' WHERE id = :id::uuid`, { id: s.id });
-    await deps.bus.publish('RecordingReady', {
-      recordingId: rec!.id,
-      streamId: s.id,
-      communityId: s.community_id,
-      hostId: s.host_id,
-      title: s.title,
-      expiresAt: expiresAt.toISOString(),
+    await saveRecording(deps, s, {
+      videoKey: `${prefix}/video.mp4`,
+      audioKey: audio ? `${prefix}/audio.m4a` : null,
+      duration: info.duration,
+      size: (await stat(video)).size,
     });
     await rm(dirname(files[0]), { recursive: true, force: true });
   } catch (e) {
@@ -471,6 +475,70 @@ export async function processRecording(deps: Deps, streamId: string) {
   } finally {
     await rm(work, { recursive: true, force: true });
   }
+}
+
+/** Guarda la grabación como provisional y avisa al anfitrión antes de que se borre. */
+async function saveRecording(deps: Deps, s: Session, r: { videoKey: string; audioKey: string | null; duration: number; size: number }) {
+  const hours = deps.cfg.recordings.provisionalHours;
+  const expiresAt = new Date(Date.now() + hours * 3_600_000);
+  const rec = await deps.db.one<{ id: string }>(
+    `INSERT INTO recordings (stream_id, community_id, video_key, audio_key, duration_s, size_bytes, status, expires_at)
+     VALUES (:s::uuid, :c::uuid, :v, :a, :d, :size, 'provisional', :exp) RETURNING id`,
+    { s: s.id, c: s.community_id, v: r.videoKey, a: r.audioKey, d: r.duration, size: r.size, exp: expiresAt },
+  );
+  // Aviso al anfitrión antes del borrado (24 h antes, o a mitad de plazo si es más corto)
+  const warnAt = new Date(expiresAt.getTime() - Math.min(24 * 3_600_000, (hours * 3_600_000) / 2));
+  const reminder = await deps.db.one<{ id: string }>(
+    `INSERT INTO reminders (user_id, title, fire_at, kind, ref_id)
+     VALUES (:u::uuid, :t, :at, 'recording_expiry', :r::uuid) RETURNING id`,
+    { u: s.host_id, t: `La grabación «${s.title}» se borrará pronto si no la conservas`, at: warnAt, r: rec!.id },
+  );
+  await deps.scheduler.schedule(reminder!.id, warnAt);
+  await deps.db.query(`UPDATE stream_sessions SET recording = 'ready' WHERE id = :id::uuid`, { id: s.id });
+  await deps.bus.publish('RecordingReady', {
+    recordingId: rec!.id,
+    streamId: s.id,
+    communityId: s.community_id,
+    hostId: s.host_id,
+    title: s.title,
+    expiresAt: expiresAt.toISOString(),
+  });
+}
+
+interface RecordingEnded {
+  recording_ended_at: string;
+  media: { hls: { path: string; playlist: string; duration_ms?: number; renditions: { path: string; playlist: string; resolution_height?: number }[] } };
+}
+
+/**
+ * IVS avisó que terminó una grabación (regla de EventBridge → media-jobs). Llega al menos 60 s
+ * después de que el transmisor se desconecta (RNF-16), así que también cierra el directo si seguía abierto.
+ */
+export async function registerIvsRecording(deps: Deps, job: { channelArn: string; prefix: string }) {
+  const prefix = job.prefix.replace(/^\/+/, '');
+  const meta = await deps.storage.getJson<RecordingEnded>(`${prefix}/events/recording-ended.json`);
+  const sessions = await deps.db.query<Session>(
+    `SELECT * FROM stream_sessions WHERE media_path = :p AND recording = 'pending' AND started_at <= :end ORDER BY started_at DESC`,
+    { p: job.channelArn, end: new Date(meta.recording_ended_at) },
+  );
+  const s = sessions[0];
+  // Una transmisión sin directo abierto (OBS encendido de más) igual se borra a los pocos días
+  const files = await deps.storage.setTagsUnder(prefix, { estado: 'provisional' });
+  if (!s) return;
+  for (const old of sessions.slice(1)) {
+    if (old.status === 'ended') await deps.db.query(`UPDATE stream_sessions SET recording = 'none' WHERE id = :id::uuid`, { id: old.id });
+  }
+  if (s.status === 'live') await endSession(deps, s.id, 'disconnected');
+
+  const hls = meta.media.hls;
+  // La versión más liviana (160p) sirve para escuchar con poca señal
+  const lightest = [...hls.renditions].sort((a, b) => (a.resolution_height ?? 0) - (b.resolution_height ?? 0))[0];
+  await saveRecording(deps, s, {
+    videoKey: `${prefix}/${hls.path}/${hls.playlist}`,
+    audioKey: lightest ? `${prefix}/${hls.path}/${lightest.path}/${lightest.playlist}` : null,
+    duration: Math.round((hls.duration_ms ?? 0) / 1000),
+    size: files.reduce((total, f) => total + f.size, 0),
+  });
 }
 
 /** Solo en local: emula la regla de ciclo de vida que en AWS borra lo provisional vencido. */

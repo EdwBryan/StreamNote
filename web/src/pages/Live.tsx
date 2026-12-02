@@ -4,6 +4,7 @@ import { api, realtime, type NoteModule } from '../api';
 import { useSession } from '../App';
 import { NoteEditor, ModuleView, type NoteEditorHandle } from '../components/NoteEditor';
 import { play, publish } from '../webrtc';
+import { ivsPlayer, useIvsChat, type ChatMsg } from '../ivs';
 
 interface StreamInfo {
   id: string;
@@ -15,8 +16,10 @@ interface StreamInfo {
   canManage: boolean;
   viewers: number;
   publishing: boolean;
-  publishUrl: string | null;
-  playback: { webrtc: string; hls: string } | null;
+  // Local: el navegador emite por WebRTC. AWS: OBS emite por RTMPS a Amazon IVS
+  publish: { kind: 'webrtc'; url: string } | { kind: 'rtmps'; server: string; streamKey: string } | null;
+  playback: { kind: 'webrtc'; webrtc: string; hls: string } | { kind: 'ivs'; url: string } | null;
+  chat: 'relay' | 'ivs';
 }
 interface Shared {
   id: string;
@@ -26,13 +29,6 @@ interface Shared {
   sharedBy: { id: string; name: string };
   sharedAt: string;
 }
-interface ChatMsg {
-  id: string;
-  text: string;
-  from: { id: string; name: string };
-  at: string;
-}
-
 export function LivePage() {
   const { id } = useParams();
   const { user } = useSession();
@@ -44,6 +40,7 @@ export function LivePage() {
   const [chat, setChat] = useState<ChatMsg[]>([]);
   const [ended, setEnded] = useState(false);
   const editor = useRef<NoteEditorHandle>(null);
+  const ivsChat = useIvsChat(id!, info?.chat === 'ivs' && !ended);
 
   useEffect(() => {
     let alive = true;
@@ -119,12 +116,20 @@ export function LivePage() {
 
       <div className="live-grid">
         <div className="live-left">
-          {info.isHost ? (
+          {info.isHost && info.publish?.kind === 'rtmps' ? (
+            <ObsStage info={info} ended={ended} onEnded={() => setEnded(true)} />
+          ) : info.isHost ? (
             <HostStage info={info} ended={ended} onEnded={() => setEnded(true)} />
+          ) : info.playback?.kind === 'ivs' ? (
+            <IvsStage info={info} ended={ended} waiting={`Esperando a que ${info.host.name} empiece a transmitir…`} />
           ) : (
             <ViewerStage info={info} ended={ended} />
           )}
-          <Chat streamId={info.id} messages={chat} meId={user!.id} disabled={ended} />
+          {info.chat === 'ivs' ? (
+            <Chat messages={ivsChat.messages} meId={user!.id} disabled={ended} onSend={async (t) => ivsChat.send(t)} />
+          ) : (
+            <Chat messages={chat} meId={user!.id} disabled={ended} onSend={(t) => api('POST', `/streams/${info.id}/chat`, { text: t }).then(() => true, () => false)} />
+          )}
         </div>
 
         <div className="live-note">
@@ -168,7 +173,8 @@ function HostStage({ info, ended, onEnded }: { info: StreamInfo; ended: boolean;
   const connect = async (attempt = 0): Promise<void> => {
     if (!media.current || stopping.current) return;
     try {
-      const conn = await publish(info.publishUrl!, media.current);
+      if (info.publish?.kind !== 'webrtc') return;
+      const conn = await publish(info.publish.url, media.current);
       pc.current = conn;
       setState('live');
       conn.onconnectionstatechange = () => {
@@ -263,7 +269,8 @@ function ViewerStage({ info, ended }: { info: StreamInfo; ended: boolean }) {
   const [muted, setMuted] = useState(true);
 
   useEffect(() => {
-    if (ended || !info.playback) return;
+    if (ended || info.playback?.kind !== 'webrtc') return;
+    const url = info.playback.webrtc;
     let pc: RTCPeerConnection | null = null;
     let timer: number | undefined;
     let watchdog: number | undefined;
@@ -295,7 +302,7 @@ function ViewerStage({ info, ended }: { info: StreamInfo; ended: boolean }) {
 
     const attempt = async () => {
       try {
-        const conn = await play(info.playback!.webrtc, (s) => {
+        const conn = await play(url, (s) => {
           if (video.current) video.current.srcObject = s;
         });
         if (!alive) return conn.close();
@@ -319,7 +326,7 @@ function ViewerStage({ info, ended }: { info: StreamInfo; ended: boolean }) {
       clearInterval(watchdog);
       pc?.close();
     };
-  }, [info.playback?.webrtc, ended]);
+  }, [info.playback, ended]);
 
   return (
     <div className="stage">
@@ -340,7 +347,114 @@ function ViewerStage({ info, ended }: { info: StreamInfo; ended: boolean }) {
   );
 }
 
-function Chat({ streamId, messages, meId, disabled }: { streamId: string; messages: ChatMsg[]; meId: string; disabled: boolean }) {
+// Amazon IVS: si se corta la señal, se vuelve a pedir con un token nuevo hasta que vuelva (RNF-16)
+function IvsStage({ info, ended, waiting }: { info: StreamInfo; ended: boolean; waiting: string }) {
+  const video = useRef<HTMLVideoElement>(null);
+  const player = useRef<Awaited<ReturnType<typeof ivsPlayer>>['player'] | null>(null);
+  const [state, setState] = useState<'waiting' | 'playing' | 'reconnecting'>('waiting');
+  const [muted, setMuted] = useState(true);
+
+  useEffect(() => {
+    if (ended || !video.current) return;
+    let alive = true;
+    let timer: number | undefined;
+    let played = false;
+    const reload = async () => {
+      try {
+        const s = await api<StreamInfo>('GET', `/streams/${info.id}`);
+        if (alive && s.status === 'live' && s.playback?.kind === 'ivs') {
+          player.current?.load(s.playback.url);
+          player.current?.play();
+        }
+      } catch {
+        if (alive) timer = window.setTimeout(reload, 3000);
+      }
+    };
+    const lost = () => {
+      setState(played ? 'reconnecting' : 'waiting');
+      clearTimeout(timer);
+      if (alive) timer = window.setTimeout(reload, 3000);
+    };
+    ivsPlayer(video.current)
+      .then(({ player: p, PlayerState, PlayerEventType }) => {
+        if (!alive) return p.delete();
+        player.current = p;
+        p.setMuted(true);
+        p.addEventListener(PlayerState.PLAYING, () => {
+          played = true;
+          setState('playing');
+        });
+        p.addEventListener(PlayerState.ENDED, lost);
+        p.addEventListener(PlayerEventType.ERROR, lost);
+        reload();
+      })
+      .catch(() => setState('waiting'));
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      player.current?.delete();
+      player.current = null;
+    };
+  }, [info.id, ended]);
+
+  useEffect(() => player.current?.setMuted(muted), [muted]);
+
+  return (
+    <div className="stage">
+      <video ref={video} playsInline className={state === 'playing' && !ended ? '' : 'hidden'} />
+      {ended ? (
+        <div className="stage-empty"><p>El directo terminó.</p></div>
+      ) : state !== 'playing' ? (
+        <div className="stage-empty">
+          <p>{state === 'waiting' ? waiting : 'Se cortó la señal. Reconectando…'}</p>
+        </div>
+      ) : (
+        <div className="stage-bar">
+          <span className="stage-state live">En directo</span>
+          <button type="button" onClick={() => setMuted(!muted)}>{muted ? 'Activar sonido' : 'Silenciar'}</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// El anfitrión emite con OBS: se le muestran el servidor y su clave, que no cambian entre directos
+function ObsStage({ info, ended, onEnded }: { info: StreamInfo; ended: boolean; onEnded: () => void }) {
+  const [showKey, setShowKey] = useState(false);
+  if (info.publish?.kind !== 'rtmps') return null;
+  const { server, streamKey } = info.publish;
+  const end = async () => {
+    await api('POST', `/streams/${info.id}/end`);
+    onEnded();
+  };
+  return (
+    <>
+      <IvsStage info={info} ended={ended} waiting="Esperando la señal de OBS…" />
+      {ended ? (
+        <p className="muted small">Detén también la transmisión en OBS. La grabación aparecerá en la comunidad en unos minutos.</p>
+      ) : (
+        <div className="obs">
+          <p className="small">En OBS: Ajustes → Emisión → Servicio «Personalizado». Pega estos datos y pulsa «Iniciar transmisión».</p>
+          <div className="obs-field">
+            <span>Servidor</span>
+            <code>{server}</code>
+            <button type="button" onClick={() => navigator.clipboard.writeText(server)}>Copiar</button>
+          </div>
+          <div className="obs-field">
+            <span>Clave de retransmisión</span>
+            <code>{showKey ? streamKey : '••••••••••••'}</code>
+            <button type="button" onClick={() => setShowKey(!showKey)}>{showKey ? 'Ocultar' : 'Mostrar'}</button>
+            <button type="button" onClick={() => navigator.clipboard.writeText(streamKey)}>Copiar</button>
+          </div>
+          <p className="muted small">La clave es tuya y sirve para todos tus directos: no la compartas.</p>
+          <button type="button" className="danger" onClick={end}>Terminar directo</button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Chat({ messages, meId, disabled, onSend }: { messages: ChatMsg[]; meId: string; disabled: boolean; onSend: (text: string) => Promise<boolean> }) {
   const [text, setText] = useState('');
   const list = useRef<HTMLOListElement>(null);
   useEffect(() => {
@@ -351,7 +465,7 @@ function Chat({ streamId, messages, meId, disabled }: { streamId: string; messag
     if (!text.trim()) return;
     const t = text;
     setText('');
-    await api('POST', `/streams/${streamId}/chat`, { text: t }).catch(() => setText(t));
+    if (!(await onSend(t))) setText(t);
   };
   return (
     <section className="chat" aria-label="Chat">

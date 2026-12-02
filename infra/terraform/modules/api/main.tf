@@ -70,10 +70,19 @@ variable "vapid_parameter_arns" {
   default     = []
 }
 
-variable "ffmpeg_layer_arn" {
-  description = "Capa de Lambda con ffmpeg/ffprobe en /opt/bin, para media-jobs"
-  type        = string
-  default     = ""
+variable "stage" {
+  type = string
+}
+
+variable "video" {
+  description = "Amazon IVS: grabación, ARN de canales, claves y salas, y llaves de firma en Parameter Store"
+  type = object({
+    recording_configuration_arn = string
+    arn_canales                 = string
+    arn_claves                  = string
+    arn_salas                   = string
+    parameter_arns              = list(string)
+  })
 }
 
 data "archive_file" "bundle" {
@@ -133,6 +142,15 @@ locals {
     archivos = [
       { Effect = "Allow", Action = ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"], Resource = "${var.bucket_arn}/notas/*" },
     ]
+    # Un canal y una sala de chat por anfitrión, etiquetados con su ambiente
+    video = [
+      { Effect = "Allow", Action = ["ivs:CreateChannel", "ivs:TagResource"], Resource = [var.video.arn_canales, var.video.arn_claves, var.video.recording_configuration_arn] },
+      { Effect = "Allow", Action = ["ivs:GetChannel", "ivs:GetStream", "ivs:ListStreamKeys"], Resource = var.video.arn_canales },
+      { Effect = "Allow", Action = "ivs:GetStreamKey", Resource = var.video.arn_claves },
+      { Effect = "Allow", Action = ["ivschat:CreateRoom", "ivschat:TagResource", "ivschat:CreateChatToken"], Resource = var.video.arn_salas },
+      { Effect = "Allow", Action = "ssm:GetParameter", Resource = var.video.parameter_arns },
+      { Effect = "Allow", Action = "s3:ListBucket", Resource = var.bucket_arn, Condition = { StringLike = { "s3:prefix" = "ivs/*" } } },
+    ]
   }
 
   functions = {
@@ -141,7 +159,7 @@ locals {
     notas          = { timeout = 30, memory = 512, permisos = ["db", "eventos", "cola_notas", "social", "websocket", "archivos"] }
     tareas         = { timeout = 15, memory = 512, permisos = ["db", "recordatorios"] }
     notificaciones = { timeout = 20, memory = 512, permisos = ["db", "eventos", "cola_eventos", "recordatorios", "notificaciones", "social", "vapid", "websocket"] }
-    streaming      = { timeout = 300, memory = 2048, permisos = ["db", "eventos", "cola_media", "recordatorios", "grabaciones"] }
+    streaming      = { timeout = 300, memory = 512, permisos = ["db", "eventos", "cola_media", "recordatorios", "grabaciones", "video"] }
   }
 
   # Tope de ejecuciones a la vez de cada Lambda (de las 1 000 de la cuenta). Es un freno de gasto:
@@ -153,7 +171,7 @@ locals {
     notas          = 100 # la más usada: abrir, guardar y compartir apuntes
     tareas         = 50
     notificaciones = 50
-    streaming      = 10 # cada una usa 2 GB y hasta 5 minutos con ffmpeg
+    streaming      = 10 # registrar una grabación etiqueta cientos de archivos de S3
   }
 
   # Qué cola lee cada dominio
@@ -235,7 +253,6 @@ resource "aws_lambda_function" "this" {
   memory_size      = each.value.memory
   filename         = data.archive_file.bundle.output_path
   source_code_hash = data.archive_file.bundle.output_base64sha256
-  layers           = each.key == "streaming" && var.ffmpeg_layer_arn != "" ? [var.ffmpeg_layer_arn] : []
   depends_on       = [aws_cloudwatch_log_group.lambda] # el grupo existe antes de que la Lambda escriba
 
   environment {
