@@ -18,7 +18,9 @@ export function Notifications() {
   const [items, setItems] = useState<Item[]>([]);
   const [open, setOpen] = useState(false);
   const [toast, setToast] = useState<Item | null>(null);
-  const [pushPermission, setPushPermission] = useState<NotificationPermission>(() => Notification.permission);
+  // Safari de iPhone no tiene Notification fuera de la app instalada
+  const pushSupported = typeof Notification !== 'undefined';
+  const [pushPermission, setPushPermission] = useState<NotificationPermission>(() => (pushSupported ? Notification.permission : 'denied'));
   const [pushError, setPushError] = useState<string | null>(null);
   const navigate = useNavigate();
   const panel = useRef<HTMLDivElement>(null);
@@ -83,7 +85,7 @@ export function Notifications() {
       </button>
       {open && (
         <div className="notif-panel" role="dialog" aria-label="Notificaciones">
-          {pushPermission !== 'granted' && (
+          {pushSupported && pushPermission !== 'granted' && (
             <button type="button" onClick={activarPush}>
               Activar avisos en este navegador
             </button>
