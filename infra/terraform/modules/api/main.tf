@@ -202,6 +202,7 @@ resource "aws_iam_role_policy_attachment" "logs" {
 
 resource "aws_iam_role_policy" "app" {
   for_each = local.functions
+  name     = "${var.prefix}-lambda-${each.key}"
   role     = aws_iam_role.lambda[each.key].id
   policy = jsonencode({
     Version   = "2012-10-17"
