@@ -67,6 +67,8 @@ async function endSession(deps: Deps, sessionId: string, reason: string) {
 }
 
 const isHls = (key: string) => key.endsWith('.m3u8');
+// Con la Data API, las columnas JSON llegan como texto
+const json = (v: unknown) => (typeof v === 'string' ? JSON.parse(v) : v);
 // ivs/v1/<cuenta>/<canal>/<fecha>/<id>/media/hls/master.m3u8 → ivs/v1/<cuenta>/<canal>/<fecha>/<id>
 const recordingPrefix = (key: string) => key.slice(0, key.indexOf('/media/'));
 
@@ -202,7 +204,7 @@ export const streamRoutes = [
          RETURNING id, type, content, source_module_id AS "sourceModuleId", shared_at AS "sharedAt"`,
         { s: s.id, u: user.id, type: b.type, content: b.content, src: b.sourceModuleId ?? null },
       );
-      const shared = { ...row, sharedBy: { id: user.id, name: user.name } };
+      const shared = { ...row, content: json(row!.content), sharedBy: { id: user.id, name: user.name } };
       await deps.realtime.publish({ channel: `stream:${s.id}`, type: 'module.shared', data: shared });
       await deps.media.announce(s.media_path, 'module_shared').catch(() => undefined);
       return { status: 201, body: shared };
@@ -224,7 +226,7 @@ export const streamRoutes = [
          WHERE m.stream_id = :s::uuid ORDER BY m.shared_at`,
         { s: s.id },
       );
-      return rows;
+      return rows.map((r) => ({ ...r, content: json(r.content), sharedBy: json(r.sharedBy) }));
     },
   }),
 
