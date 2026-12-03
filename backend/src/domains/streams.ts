@@ -61,6 +61,7 @@ async function endSession(deps: Deps, sessionId: string, reason: string) {
   // Con IVS no hace falta: la grabación se registra cuando IVS avisa que terminó
   if (!deps.media.announcesRecordings) await deps.queue.send(deps.cfg.resources.mediaJobsQueueUrl, { kind: 'process-recording', streamId: s.id });
   await deps.realtime.publish({ channel: `stream:${s.id}`, type: 'stream.ended', data: { reason } }).catch(() => undefined);
+  await deps.media.announce(s.media_path, 'stream_ended').catch(() => undefined);
   await deps.bus.publish('StreamEnded', { streamId: s.id, communityId: s.community_id, reason });
   return true;
 }
@@ -203,6 +204,7 @@ export const streamRoutes = [
       );
       const shared = { ...row, sharedBy: { id: user.id, name: user.name } };
       await deps.realtime.publish({ channel: `stream:${s.id}`, type: 'module.shared', data: shared });
+      await deps.media.announce(s.media_path, 'module_shared').catch(() => undefined);
       return { status: 201, body: shared };
     },
   }),

@@ -40,7 +40,11 @@ export function LivePage() {
   const [chat, setChat] = useState<ChatMsg[]>([]);
   const [ended, setEnded] = useState(false);
   const editor = useRef<NoteEditorHandle>(null);
-  const ivsChat = useIvsChat(id!, info?.chat === 'ivs' && !ended);
+  const loadShared = () => api<Shared[]>('GET', `/streams/${id}/modules`).then(setShared).catch(() => undefined);
+  const ivsChat = useIvsChat(id!, info?.chat === 'ivs' && !ended, (name) => {
+    if (name === 'module_shared') loadShared();
+    if (name === 'stream_ended') setEnded(true);
+  });
 
   useEffect(() => {
     let alive = true;
@@ -133,6 +137,7 @@ export function LivePage() {
         </div>
 
         <div className="live-note">
+          <p className="muted small">Tus apuntes: solo tú los ves. Para pasarle algo a todos, usa «Compartir en el directo» en un módulo.</p>
           {noteId ? (
             <NoteEditor ref={editor} noteId={noteId} onShare={ended ? undefined : shareModule} compact />
           ) : (

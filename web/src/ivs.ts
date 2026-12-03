@@ -40,14 +40,17 @@ interface IvsChatEvent {
   Type: string;
   Id: string;
   Content: string;
+  EventName?: string;
   SendTime: string;
   Sender: { UserId: string; Attributes?: { name?: string } };
 }
 
 /** Sala de IVS Chat del directo: el navegador se conecta directo con un token de la API. */
-export function useIvsChat(streamId: string, enabled: boolean) {
+export function useIvsChat(streamId: string, enabled: boolean, onEvent?: (name: string) => void) {
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const socket = useRef<WebSocket | null>(null);
+  const eventHandler = useRef(onEvent);
+  eventHandler.current = onEvent;
 
   useEffect(() => {
     if (!enabled) return;
@@ -61,6 +64,8 @@ export function useIvsChat(streamId: string, enabled: boolean) {
         socket.current = ws;
         ws.onmessage = (e) => {
           const d = JSON.parse(e.data) as IvsChatEvent;
+          // Avisos de la API (módulo compartido, fin del directo)
+          if (d.Type === 'EVENT' && d.EventName) return eventHandler.current?.(d.EventName);
           if (d.Type !== 'MESSAGE') return;
           const msg = { id: d.Id, text: d.Content, from: { id: d.Sender.UserId, name: d.Sender.Attributes?.name ?? '' }, at: d.SendTime };
           setMessages((l) => (l.some((x) => x.id === msg.id) ? l : [...l.slice(-199), msg]));

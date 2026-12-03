@@ -8,7 +8,7 @@ import { createPrivateKey, createSign, type KeyObject } from 'node:crypto';
 import { join } from 'node:path';
 import { SignJWT } from 'jose';
 import { IvsClient, CreateChannelCommand, GetStreamCommand, ListStreamKeysCommand, GetStreamKeyCommand, ChannelNotBroadcasting } from '@aws-sdk/client-ivs';
-import { IvschatClient, CreateRoomCommand, CreateChatTokenCommand } from '@aws-sdk/client-ivschat';
+import { IvschatClient, CreateRoomCommand, CreateChatTokenCommand, SendEventCommand } from '@aws-sdk/client-ivschat';
 import { SSMClient, GetParameterCommand } from '@aws-sdk/client-ssm';
 import type { Config } from '../config.js';
 import type { Db } from './db.js';
@@ -33,6 +33,8 @@ export interface MediaServer {
   play(path: string, token: string): Promise<PlayInfo>;
   /** null: el chat va por el WebSocket de la app. */
   chatToken(path: string, user: { id: string; name: string }): Promise<ChatToken | null>;
+  /** Avisa a la sala del directo (en local ya lo hace el WebSocket de la app). */
+  announce(path: string, event: 'module_shared' | 'stream_ended'): Promise<void>;
   state(path: string): Promise<PathState>;
   recordingFiles(path: string): Promise<string[]>;
   /** Cookies firmadas para ver una grabación en HLS por CloudFront (vacío en local). */
@@ -63,6 +65,8 @@ export class MediaMtx implements MediaServer {
   async chatToken() {
     return null;
   }
+
+  async announce() {}
 
   async recordingCookies() {
     return {};
@@ -160,6 +164,12 @@ export class Ivs implements MediaServer {
       new CreateChatTokenCommand({ roomIdentifier: c.room_arn, userId: user.id, capabilities: ['SEND_MESSAGE'], sessionDurationInMinutes: 180, attributes: { name: user.name } }),
     );
     return { endpoint: `wss://edge.ivschat.${this.cfg.aws.region}.amazonaws.com`, token: token! };
+  }
+
+  // Solo el nombre del evento (máx. 1 KB): la web pide el detalle a la API
+  async announce(path: string, event: string) {
+    const c = await this.channel(path);
+    await this.chat.send(new SendEventCommand({ roomIdentifier: c.room_arn, eventName: event }));
   }
 
   // Cada espectador pregunta cada 10 s: se guarda unos segundos para no llegar al límite de la API
