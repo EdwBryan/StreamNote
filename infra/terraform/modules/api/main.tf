@@ -145,8 +145,8 @@ locals {
     # Un canal y una sala de chat por anfitrión, etiquetados con su ambiente
     video = [
       { Effect = "Allow", Action = ["ivs:CreateChannel", "ivs:TagResource"], Resource = [var.video.arn_canales, var.video.arn_claves, var.video.recording_configuration_arn] },
-      { Effect = "Allow", Action = ["ivs:GetChannel", "ivs:GetStream", "ivs:ListStreamKeys"], Resource = var.video.arn_canales },
-      { Effect = "Allow", Action = "ivs:GetStreamKey", Resource = var.video.arn_claves },
+      { Effect = "Allow", Action = ["ivs:GetChannel", "ivs:GetStream"], Resource = var.video.arn_canales },
+      { Effect = "Allow", Action = ["ivs:ListStreamKeys", "ivs:GetStreamKey"], Resource = var.video.arn_claves },
       { Effect = "Allow", Action = ["ivschat:CreateRoom", "ivschat:TagResource", "ivschat:CreateChatToken"], Resource = var.video.arn_salas },
       { Effect = "Allow", Action = "ssm:GetParameter", Resource = var.video.parameter_arns },
       { Effect = "Allow", Action = "s3:ListBucket", Resource = var.bucket_arn, Condition = { StringLike = { "s3:prefix" = "ivs/*" } } },
