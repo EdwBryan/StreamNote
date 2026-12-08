@@ -550,7 +550,7 @@ data "aws_iam_policy_document" "deploy_video" {
 # Lo que protege el stack: WAF, alarmas y respaldos
 data "aws_iam_policy_document" "deploy_proteccion" {
   for_each = local.ambientes
-  #checkov:skip=CKV_AWS_356:DescribeAlarms, backup-storage:MountCapsule, tag:GetResources y ssm:DescribeParameters no aceptan ARN.
+  #checkov:skip=CKV_AWS_356:DescribeAlarms, backup-storage:MountCapsule, tag:GetResources, ssm:DescribeParameters, las consultas guardadas de Logs, route53:ListHostedZones, GetChange y acm:RequestCertificate no aceptan ARN.
   statement {
     sid = "Waf"
     actions = [
@@ -571,6 +571,32 @@ data "aws_iam_policy_document" "deploy_proteccion" {
     sid       = "AlarmasLeer"
     actions   = ["cloudwatch:DescribeAlarms"]
     resources = ["*"]
+  }
+  statement {
+    sid       = "Dashboard"
+    actions   = ["cloudwatch:PutDashboard", "cloudwatch:GetDashboard", "cloudwatch:DeleteDashboards"]
+    resources = ["arn:aws:cloudwatch::${local.account}:dashboard/${each.value.prefix}"]
+  }
+  statement {
+    sid       = "ConsultasGuardadas"
+    actions   = ["logs:PutQueryDefinition", "logs:DescribeQueryDefinitions", "logs:DeleteQueryDefinition"]
+    resources = ["*"] # las consultas guardadas no tienen ARN
+  }
+  # Dominio propio: registros en la zona de Route 53 de la cuenta y el certificado de CloudFront
+  statement {
+    sid       = "Dominio"
+    actions   = ["route53:GetHostedZone", "route53:ListResourceRecordSets", "route53:ChangeResourceRecordSets", "route53:ListTagsForResource"]
+    resources = ["arn:aws:route53:::hostedzone/*"]
+  }
+  statement {
+    sid       = "DominioLeer"
+    actions   = ["route53:ListHostedZones", "route53:GetChange", "acm:RequestCertificate", "acm:ListCertificates"]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "Certificado"
+    actions   = ["acm:DescribeCertificate", "acm:DeleteCertificate", "acm:ListTagsForCertificate", "acm:AddTagsToCertificate", "acm:RemoveTagsFromCertificate"]
+    resources = ["arn:aws:acm:${local.region}:${local.account}:certificate/*"]
   }
   # Al final del destroy se listan los recursos con la etiqueta del proyecto (solo lectura)
   statement {

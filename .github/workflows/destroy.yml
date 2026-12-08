@@ -65,6 +65,7 @@ jobs:
         working-directory: infra/terraform/envs/aws
         env:
           TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
+          TF_VAR_dominio: ${{ vars.DOMINIO }}
         run: |
           terraform apply -input=false -auto-approve -var-file="${STAGE}.tfvars" -var="is_prod=false" \
             -target=module.database -target=module.web -target=module.storage -target=module.backup
@@ -84,6 +85,7 @@ jobs:
         working-directory: infra/terraform/envs/aws
         env:
           TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
+          TF_VAR_dominio: ${{ vars.DOMINIO }}
         run: terraform destroy -input=false -auto-approve -var-file="${STAGE}.tfvars" -var="is_prod=false"
 
       # Que el destroy avise si dejó algo cobrando

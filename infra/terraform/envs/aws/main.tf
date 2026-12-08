@@ -146,6 +146,12 @@ variable "auth_mode" {
   }
 }
 
+variable "dominio" {
+  description = "Dominio propio comprado en Route 53 (variable DOMINIO de GitHub); vacío = el link de CloudFront"
+  type        = string
+  default     = ""
+}
+
 variable "is_prod" {
   description = "Activa protecciones de producción (no borrar la base, conservar buckets)"
   type        = bool
@@ -210,6 +216,9 @@ module "web" {
   prefix        = local.bucket_prefix
   force_destroy = !var.is_prod
   grabaciones   = { domain = module.storage.bucket_domain, key_group_id = module.video.cloudfront_key_group_id }
+  # prod usa el dominio tal cual; los demás ambientes, un subdominio (dev.<dominio>)
+  zona_dns = var.dominio
+  dominio  = var.dominio == "" ? "" : (var.stage == "prod" ? var.dominio : "${var.stage}.${var.dominio}")
 }
 
 module "messaging" {
@@ -428,6 +437,10 @@ module "monitoring" {
   dlq_names      = module.messaging.dlq_names
   function_names = module.api.function_names
   alert_email    = var.alert_email
+  # Dashboard
+  api_log_group   = module.api.log_group_name
+  distribution_id = module.web.distribution_id
+  table_names     = { social = module.social.table_name, avisos = module.notifications.table_name }
 }
 
 # ---------- Salidas que usa el pipeline ----------
@@ -437,6 +450,10 @@ output "api_url" {
 
 output "ws_url" {
   value = module.api.ws_url
+}
+
+output "dashboard_url" {
+  value = module.monitoring.dashboard_url
 }
 
 output "web_url" {

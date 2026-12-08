@@ -1,6 +1,6 @@
 # StreamNote
 
-Apuntes modulares, comunidades con permisos y clases en vivo donde los participantes comparten módulos de sus notas entre sí. Esta versión corre completa en tu computadora y está organizada para desplegarse después en AWS con Terraform sin reescribir el código.
+Apuntes modulares, comunidades con permisos y clases en vivo donde los participantes comparten módulos de sus notas entre sí. Corre completa en tu computadora con Docker y en AWS con Terraform y GitHub Actions, con el mismo código.
 
 ## Arquitectura en AWS
 
@@ -110,13 +110,20 @@ npm --prefix web run dev
 
 ## Desplegar en AWS
 
-`infra/terraform/envs/aws` ya declara colas, bus, bucket, tabla, Aurora con Data API, las cuatro Lambda, API Gateway, Cognito y el rol de Scheduler. **Todavía no se ha aplicado**: revisa el `terraform plan` con calma antes de crear nada.
+Todo se despliega desde GitHub Actions; nadie aplica Terraform a mano salvo el bootstrap.
 
-1. `cd backend && npm run build:lambda`
-2. Crea `prod.tfvars` con `vpc_id`, `private_subnet_ids` (dos zonas) y `web_origins`.
-3. `terraform init && terraform plan -var-file=prod.tfvars`
-4. Migraciones: la Data API no ejecuta archivos con varias sentencias. Córrelas una vez con `npm run migrate` desde una máquina con acceso al clúster (por ejemplo, un túnel de Session Manager).
+1. **Bootstrap (una vez, y cuando cambian permisos):** `infra/bootstrap` crea el bucket del estado, el proveedor OIDC de GitHub y un rol por ambiente con permisos mínimos.
+2. **PR a `development`:** el workflow `plan` corre los tests, Checkov, el plan de Terraform, las reglas de OPA (`policies/`) e Infracost.
+3. **Merge:** `deploy` aplica Terraform, corre las migraciones por la Data API y sube la web. A `development` va a **dev** y a `main` va a **prod**, siempre con la aprobación de un integrante (environments de GitHub).
+4. **Drift:** cada mañana `drift` compara AWS con el código de cada ambiente con un rol de solo lectura y avisa por correo si algo cambió.
+5. **Destroy:** `destroy` (a mano, escribiendo «destruir») borra un ambiente para que no cobre.
 
-Lo que falta para producción:
+## Monitoreo
 
-- La web en **S3 + CloudFront** (`npm --prefix web run build`).
+El dashboard de CloudWatch de cada ambiente (salida `dashboard_url`) muestra el uso de endpoints, métodos, códigos de estado, IPs y latencia por ruta a partir de los logs de acceso de la API, y las métricas de Lambda, Aurora, DynamoDB, CloudFront, WAF e IVS. Las mismas consultas quedan guardadas en Logs Insights. Las alarmas avisan por correo (SNS).
+
+Prueba de carga con [k6](https://k6.io), contra dev y con el token de tu sesión:
+
+```bash
+API_URL=<salida api_url> TOKEN=<token> k6 run e2e/carga.js
+```

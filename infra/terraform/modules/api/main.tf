@@ -347,10 +347,8 @@ resource "aws_apigatewayv2_stage" "default" {
   auto_deploy = true
   access_log_settings {
     destination_arn = aws_cloudwatch_log_group.api.arn
-    format = jsonencode({
-      requestId = "$context.requestId", ip = "$context.identity.sourceIp", metodo = "$context.httpMethod",
-      ruta      = "$context.routeKey", estado = "$context.status", ms = "$context.responseLatency",
-    })
+    # estado y ms sin comillas: Logs Insights los toma como números (percentiles en el dashboard)
+    format = "{\"requestId\":\"$context.requestId\",\"ip\":\"$context.identity.sourceIp\",\"metodo\":\"$context.httpMethod\",\"ruta\":\"$context.routeKey\",\"estado\":$context.status,\"ms\":$context.responseLatency}"
   }
   default_route_settings {
     throttling_burst_limit = 200
@@ -424,4 +422,8 @@ output "function_names" {
 
 output "ws_url" {
   value = aws_apigatewayv2_stage.ws.invoke_url
+}
+
+output "log_group_name" {
+  value = aws_cloudwatch_log_group.api.name
 }
