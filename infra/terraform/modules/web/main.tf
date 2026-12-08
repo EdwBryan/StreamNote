@@ -11,6 +11,18 @@ variable "grabaciones" {
   type        = object({ domain = string, key_group_id = string })
 }
 
+variable "dominio" {
+  description = "Dirección propia de la web (por ejemplo dev.streamnote.click); vacío = la de CloudFront"
+  type        = string
+  default     = ""
+}
+
+variable "zona_dns" {
+  description = "Zona de Route 53 donde vive el dominio (la crea Route 53 al comprarlo)"
+  type        = string
+  default     = ""
+}
+
 variable "force_destroy" {
   description = "true en dev/qa: permite borrar el bucket aunque tenga archivos"
   type        = bool
@@ -105,8 +117,8 @@ resource "aws_wafv2_web_acl" "web" {
 }
 
 resource "aws_cloudfront_distribution" "web" {
-  #checkov:skip=CKV_AWS_174:Sin dominio propio se usa el certificado de CloudFront, que no deja fijar la versión de TLS.
-  #checkov:skip=CKV2_AWS_42:No hay dominio propio, así que no hay certificado propio.
+  #checkov:skip=CKV_AWS_174:Con dominio propio se exige TLS 1.2; sin dominio, el certificado de CloudFront no deja fijar la versión.
+  #checkov:skip=CKV2_AWS_42:El certificado propio (ACM) se usa solo cuando hay dominio propio.
   #checkov:skip=CKV_AWS_86:Un bucket para los logs de CloudFront no está en el diagrama.
   #checkov:skip=CKV_AWS_310:Los orígenes son buckets de S3 (99.99 %); un origen de respaldo sería otro bucket en otra región.
   #checkov:skip=CKV2_AWS_47:La regla de Log4j es para Java; el backend es Node.js.
@@ -116,6 +128,7 @@ resource "aws_cloudfront_distribution" "web" {
   price_class         = "PriceClass_100" # puntos de presencia más baratos (Norteamérica y Europa); Perú se atiende desde EE. UU.
   web_acl_id          = aws_wafv2_web_acl.web.arn
   comment             = "${var.prefix} web"
+  aliases             = local.con_dominio ? [var.dominio] : []
 
   origin {
     domain_name              = aws_s3_bucket.web.bucket_regional_domain_name
@@ -174,7 +187,60 @@ resource "aws_cloudfront_distribution" "web" {
   }
 
   viewer_certificate {
-    cloudfront_default_certificate = true
+    cloudfront_default_certificate = !local.con_dominio
+    acm_certificate_arn            = local.con_dominio ? aws_acm_certificate_validation.web[0].certificate_arn : null
+    ssl_support_method             = local.con_dominio ? "sni-only" : null
+    minimum_protocol_version       = local.con_dominio ? "TLSv1.2_2021" : null
+  }
+}
+
+# ---------- Dominio propio (solo si se pasa var.dominio) ----------
+
+locals {
+  con_dominio = var.dominio != ""
+}
+
+data "aws_route53_zone" "this" {
+  count = local.con_dominio ? 1 : 0
+  name  = var.zona_dns
+}
+
+# CloudFront solo acepta certificados de us-east-1 (este módulo ya corre ahí)
+resource "aws_acm_certificate" "web" {
+  count             = local.con_dominio ? 1 : 0
+  domain_name       = var.dominio
+  validation_method = "DNS"
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_route53_record" "validacion" {
+  for_each = local.con_dominio ? {
+    for o in aws_acm_certificate.web[0].domain_validation_options : o.domain_name => o
+  } : {}
+  zone_id = data.aws_route53_zone.this[0].zone_id
+  name    = each.value.resource_record_name
+  type    = each.value.resource_record_type
+  records = [each.value.resource_record_value]
+  ttl     = 300
+}
+
+resource "aws_acm_certificate_validation" "web" {
+  count                   = local.con_dominio ? 1 : 0
+  certificate_arn         = aws_acm_certificate.web[0].arn
+  validation_record_fqdns = [for r in aws_route53_record.validacion : r.fqdn]
+}
+
+resource "aws_route53_record" "web" {
+  for_each = local.con_dominio ? toset(["A", "AAAA"]) : toset([])
+  zone_id  = data.aws_route53_zone.this[0].zone_id
+  name     = var.dominio
+  type     = each.key
+  alias {
+    name                   = aws_cloudfront_distribution.web.domain_name
+    zone_id                = aws_cloudfront_distribution.web.hosted_zone_id
+    evaluate_target_health = false
   }
 }
 
@@ -231,5 +297,5 @@ output "distribution_id" {
 }
 
 output "url" {
-  value = "https://${aws_cloudfront_distribution.web.domain_name}"
+  value = local.con_dominio ? "https://${var.dominio}" : "https://${aws_cloudfront_distribution.web.domain_name}"
 }

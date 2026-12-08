@@ -146,6 +146,12 @@ variable "auth_mode" {
   }
 }
 
+variable "dominio" {
+  description = "Dominio propio comprado en Route 53 (variable DOMINIO de GitHub); vacío = el link de CloudFront"
+  type        = string
+  default     = ""
+}
+
 variable "is_prod" {
   description = "Activa protecciones de producción (no borrar la base, conservar buckets)"
   type        = bool
@@ -210,6 +216,9 @@ module "web" {
   prefix        = local.bucket_prefix
   force_destroy = !var.is_prod
   grabaciones   = { domain = module.storage.bucket_domain, key_group_id = module.video.cloudfront_key_group_id }
+  # prod usa el dominio tal cual; los demás ambientes, un subdominio (dev.<dominio>)
+  zona_dns = var.dominio
+  dominio  = var.dominio == "" ? "" : (var.stage == "prod" ? var.dominio : "${var.stage}.${var.dominio}")
 }
 
 module "messaging" {
