@@ -437,6 +437,10 @@ module "monitoring" {
   dlq_names      = module.messaging.dlq_names
   function_names = module.api.function_names
   alert_email    = var.alert_email
+  # Dashboard
+  api_log_group   = module.api.log_group_name
+  distribution_id = module.web.distribution_id
+  table_names     = { social = module.social.table_name, avisos = module.notifications.table_name }
 }
 
 # ---------- Salidas que usa el pipeline ----------
@@ -446,6 +450,10 @@ output "api_url" {
 
 output "ws_url" {
   value = module.api.ws_url
+}
+
+output "dashboard_url" {
+  value = module.monitoring.dashboard_url
 }
 
 output "web_url" {
