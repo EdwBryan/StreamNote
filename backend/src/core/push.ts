@@ -3,6 +3,8 @@ import { SSMClient, GetParameterCommand } from '@aws-sdk/client-ssm';
 import type { Config } from '../config.js';
 import { SocialStore } from './social.js';
 
+const REINTENTOS = [500, 1000, 2000];
+
 export class PushSender {
   private ready?: Promise<{ publicKey: string } | null>;
   constructor(private cfg: Config, private social: SocialStore) {}
@@ -25,17 +27,37 @@ export class PushSender {
 
   async publicKey() { return (await this.init())?.publicKey ?? null; }
 
+  /** Envía a cada navegador del usuario. Devuelve cuántos envíos fallaron después de los reintentos. */
   async send(userId: string, payload: { title: string; body: string; link?: string }) {
-    if (!(await this.init())) return;
-    for (const { sub } of await this.social.pushSubs(userId)) {
+    if (!(await this.init())) return 0;
+    const subs = await this.social.pushSubs(userId);
+    const resultados = await Promise.all(subs.map(({ sub }) => this.sendWithRetry(userId, sub, JSON.stringify(payload))));
+    return resultados.filter((ok) => !ok).length;
+  }
+
+  // RNF-11: hasta 3 reintentos (0,5 s, 1 s y 2 s). Se hacen aquí y no reintentando el mensaje de la cola,
+  // para no repetir el aviso a quienes ya lo recibieron.
+  private async sendWithRetry(userId: string, sub: webpush.PushSubscription, body: string) {
+    for (let intento = 0; intento <= REINTENTOS.length; intento++) {
       try {
-        await webpush.sendNotification(sub, JSON.stringify(payload), { TTL: 3600 });
+        await webpush.sendNotification(sub, body, { TTL: 3600 });
+        return true;
       } catch (e) {
-        // 404 o 410: el usuario quitó el permiso o la suscripción venció → se borra
         const status = (e as { statusCode?: number }).statusCode;
-        if (status === 404 || status === 410) await this.social.deletePush(userId, sub.endpoint);
-        else console.warn('Web Push falló', status);
+        // 404 o 410: el usuario quitó el permiso o la suscripción venció → se borra, no es un fallo
+        if (status === 404 || status === 410) {
+          await this.social.deletePush(userId, sub.endpoint);
+          return true;
+        }
+        // Otro 4xx (salvo 429) no se arregla reintentando
+        const reintentable = status === undefined || status === 429 || status >= 500;
+        if (!reintentable || intento === REINTENTOS.length) {
+          console.error('Web Push falló', { status, intentos: intento + 1 });
+          return false;
+        }
+        await new Promise((r) => setTimeout(r, REINTENTOS[intento]));
       }
     }
+    return false;
   }
 }

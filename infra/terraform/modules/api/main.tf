@@ -351,8 +351,9 @@ resource "aws_apigatewayv2_stage" "default" {
     format = "{\"requestId\":\"$context.requestId\",\"ip\":\"$context.identity.sourceIp\",\"metodo\":\"$context.httpMethod\",\"ruta\":\"$context.routeKey\",\"estado\":$context.status,\"ms\":$context.responseLatency}"
   }
   default_route_settings {
-    throttling_burst_limit = 200
-    throttling_rate_limit  = 100
+    # RNF-09: 1 400 usuarios leyendo cada 5 a 15 s son ~280 solicitudes/s en el pico
+    throttling_burst_limit = 1000
+    throttling_rate_limit  = 500
   }
 }
 
