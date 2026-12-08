@@ -157,7 +157,7 @@ locals {
     "metodos-http"      = "fields metodo | stats count(*) as solicitudes by metodo"
     "codigos-de-estado" = "fields estado | stats count(*) as solicitudes by estado | sort estado"
     "ips-que-consultan" = "fields ip | stats count(*) as solicitudes by ip | sort solicitudes desc | limit 10"
-    "latencia-por-ruta" = "fields ruta, ms | stats count(*) as solicitudes, pct(ms, 50) as p50, pct(ms, 90) as p90, pct(ms, 99) as p99, max(ms) as maximo by ruta | sort p90 desc"
+    "latencia-por-ruta" = "fields ruta, ms | filter estado < 400 | stats count(*) as solicitudes, pct(ms, 50) as p50, pct(ms, 90) as p90, pct(ms, 99) as p99, max(ms) as maximo by ruta | sort p90 desc"
     "errores-recientes" = "fields @timestamp, metodo, ruta, estado, ms, ip | filter estado >= 400 | sort @timestamp desc | limit 50"
   }
 
