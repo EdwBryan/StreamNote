@@ -561,6 +561,21 @@ export async function registerIvsRecording(deps: Deps, job: { channelArn: string
     duration: Math.round((hls.duration_ms ?? 0) / 1000),
     size: files.reduce((total, f) => total + f.size, 0),
   });
+
+  // RNF-08: segundos desde que terminó el directo hasta que la grabación quedó lista.
+  // Si el anfitrión no pulsó «Terminar», el directo acabó cuando OBS se desconectó (antes de la ventana de reconexión).
+  const fin = s.ended_at ? new Date(s.ended_at).getTime() : new Date(meta.recording_ended_at).getTime() - deps.cfg.media.reconnectWindowSeconds * 1000;
+  publishMetric('GrabacionListaSegundos', Math.max(0, Math.round((Date.now() - fin) / 1000)), deps.cfg.stage);
+}
+
+/** Métrica de CloudWatch con el formato EMF: CloudWatch la extrae del log de la Lambda, sin llamar a la API. */
+function publishMetric(name: string, value: number, ambiente: string) {
+  const emf = {
+    _aws: { Timestamp: Date.now(), CloudWatchMetrics: [{ Namespace: 'StreamNote', Dimensions: [['Ambiente']], Metrics: [{ Name: name, Unit: 'Seconds' }] }] },
+    Ambiente: ambiente,
+    [name]: value,
+  };
+  process.stdout.write(`${JSON.stringify(emf)}\n`); // sin el prefijo de console.log, que impide extraerla
 }
 
 /** Solo en local: emula la regla de ciclo de vida que en AWS borra lo provisional vencido. */
