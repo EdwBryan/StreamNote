@@ -66,6 +66,21 @@ async function endSession(deps: Deps, sessionId: string, reason: string) {
   return true;
 }
 
+/**
+ * En AWS no corre el worker: el directo se revisa cuando alguien lo abre o lo lista.
+ * Si OBS nunca se conectó dentro del plazo de inicio, se cierra (en local lo hace reconcileStreams).
+ */
+async function reviewLive(deps: Deps, s: Session) {
+  const state = await deps.media.state(s.media_path).catch(() => ({ publishing: false, viewers: 0 }));
+  if (state.publishing && !s.last_seen_at) {
+    await deps.db.query('UPDATE stream_sessions SET last_seen_at = now() WHERE id = :id::uuid', { id: s.id });
+  } else if (!state.publishing && !s.last_seen_at && Date.now() - new Date(s.started_at).getTime() > deps.cfg.media.startGraceSeconds * 1000) {
+    await endSession(deps, s.id, 'never-connected');
+    s.status = 'ended';
+  }
+  return state;
+}
+
 const isHls = (key: string) => key.endsWith('.m3u8');
 // Con la Data API, las columnas JSON llegan como texto
 const json = (v: unknown) => (typeof v === 'string' ? JSON.parse(v) : v);
@@ -97,8 +112,9 @@ export const streamRoutes = [
       const m = await requireMember(deps.db, communityId, user.id);
       if (!m.can_stream) throw forbidden('Necesitas que el creador de la comunidad te dé permiso para transmitir');
       // Cada anfitrión tiene un solo canal, así que un solo directo a la vez
-      const live = await deps.db.one('SELECT id FROM stream_sessions WHERE host_id = :u::uuid AND status = :st', { u: user.id, st: 'live' });
-      if (live) throw conflict('Ya tienes un directo en curso');
+      const live = await deps.db.one<Session>('SELECT * FROM stream_sessions WHERE host_id = :u::uuid AND status = :st', { u: user.id, st: 'live' });
+      if (live) await reviewLive(deps, live);
+      if (live?.status === 'live') throw conflict('Ya tienes un directo en curso');
       const id = randomUUID();
       const path = await deps.media.pathFor(user.id, id);
       const { title } = req.body as z.infer<typeof StartStream>;
@@ -124,10 +140,12 @@ export const streamRoutes = [
     method: 'GET',
     path: '/communities/:id/streams',
     auth: 'user',
-    async handler(req, { db }) {
+    async handler(req, deps) {
+      const { db } = deps;
       const user = requireUser(req);
       const id = idParam(req);
       if (!(await canView(db, id, user.id))) throw forbidden();
+      for (const s of await db.query<Session>(`SELECT * FROM stream_sessions WHERE community_id = :c::uuid AND status = 'live'`, { c: id })) await reviewLive(deps, s);
       return db.query(
         `SELECT s.id, s.title, s.status, s.started_at, s.ended_at, s.recording, u.display_name AS host
          FROM stream_sessions s JOIN users u ON u.id = s.host_id
@@ -150,8 +168,8 @@ export const streamRoutes = [
       const m = await getMembership(deps.db, s.community_id, user.id);
       const host = await deps.db.one<{ display_name: string }>('SELECT display_name FROM users WHERE id = :u::uuid', { u: s.host_id });
       const isHost = s.host_id === user.id;
+      const state = s.status === 'live' ? await reviewLive(deps, s) : null;
       const live = s.status === 'live';
-      const state = live ? await deps.media.state(s.media_path).catch(() => ({ publishing: false, viewers: 0 })) : null;
       return {
         id: s.id,
         title: s.title,
