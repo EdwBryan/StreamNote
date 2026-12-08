@@ -141,6 +141,11 @@ export async function mientrasDespierta<T>(fn: () => Promise<T>, reloj: Reloj = 
   }
 }
 
+// La Data API manda las fechas en UTC pero sin zona («2026-12-08 22:25:00.123456»), y el navegador
+// las tomaba como hora local. Se convierten a Date, igual que hace pg en local.
+const FECHA_UTC = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{1,6})?$/;
+const conFechas = (_: string, v: unknown) => (typeof v === 'string' && FECHA_UTC.test(v) ? new Date(`${v.replace(' ', 'T')}Z`) : v);
+
 /** RDS Data API. Devuelve filas como objetos (formatRecordsAs: JSON). */
 export class DataApiDb implements Db {
   constructor(
@@ -162,7 +167,7 @@ export class DataApiDb implements Db {
         }),
       ),
     );
-    return res.formattedRecords ? (JSON.parse(res.formattedRecords) as T[]) : [];
+    return res.formattedRecords ? (JSON.parse(res.formattedRecords, conFechas) as T[]) : [];
   }
 
   async one<T>(sql: string, params?: Params): Promise<T | undefined> {
