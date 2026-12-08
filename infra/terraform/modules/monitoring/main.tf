@@ -274,10 +274,121 @@ resource "aws_cloudwatch_dashboard" "this" {
       },
 
       { type = "log", x = 0, y = 34, width = 24, height = 6, properties = { title = "Últimos errores de la API (4xx y 5xx)", region = local.region, view = "table", query = local.log["errores-recientes"] } },
+
+      # RNF medidos
+      {
+        type = "metric", x = 0, y = 40, width = 6, height = 6,
+        properties = {
+          title = "Disponibilidad medida de la API (%)", region = local.region, view = "singleValue", period = 86400, setPeriodToTimeRange = true,
+          metrics = [
+            [{ expression = local.disponibilidad, label = "Disponibilidad", id = "d" }],
+            ["AWS/ApiGateway", "Count", "ApiId", var.api_id, { id = "total", stat = "Sum", visible = false }],
+            [".", "5xx", ".", ".", { id = "errores", stat = "Sum", visible = false }],
+          ]
+        }
+      },
+      {
+        type = "metric", x = 6, y = 40, width = 9, height = 6,
+        properties = {
+          title = "Colas: espera del mensaje más viejo (s)", region = local.region, view = "timeSeries", stat = "Maximum", period = 60,
+          metrics = [
+            ["AWS/SQS", "ApproximateAgeOfOldestMessage", "QueueName", "${var.prefix}-note-writes", { label = "Escrituras de notas" }],
+            ["...", "${var.prefix}-domain-events", { label = "Eventos (avisos)" }],
+          ]
+          annotations = { horizontal = [{ label = "Límite RNF-18", value = 300 }] }
+        }
+      },
+      {
+        type = "metric", x = 15, y = 40, width = 9, height = 6,
+        properties = {
+          title       = "Tiempo hasta que la grabación está lista (s)", region = local.region, view = "timeSeries", stat = "Maximum", period = 300,
+          metrics     = [["StreamNote", "GrabacionListaSegundos", "Ambiente", local.ambiente, { label = "Grabación lista" }]]
+          annotations = { horizontal = [{ label = "Límite RNF-08", value = 900 }] }
+        }
+      },
     ]
   })
 }
 
 output "dashboard_url" {
   value = "https://${local.region}.console.aws.amazon.com/cloudwatch/home?region=${local.region}#dashboards/dashboard/${aws_cloudwatch_dashboard.this.dashboard_name}"
+}
+
+# ---------- RNF medidos: colas, grabaciones y disponibilidad ----------
+
+locals {
+  ambiente = replace(var.prefix, "streamnote-", "") # dev o prod
+  # Si hubo pocas solicitudes, un solo error no cuenta como caída
+  disponibilidad = "IF(total > 100, 100 * (1 - errores / total), 100)"
+}
+
+# RNF-18: lo que pasa el límite espera en la cola, pero se aplica en menos de 5 minutos
+resource "aws_cloudwatch_metric_alarm" "escrituras_atrasadas" {
+  alarm_name          = "${var.prefix}-note-writes-atrasadas"
+  alarm_description   = "Una escritura de notas lleva más de 5 minutos esperando en la cola (RNF-18)"
+  namespace           = "AWS/SQS"
+  metric_name         = "ApproximateAgeOfOldestMessage"
+  dimensions          = { QueueName = "${var.prefix}-note-writes" }
+  statistic           = "Maximum"
+  period              = 60
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 300
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alertas.arn]
+}
+
+# RNF-08: la grabación está lista como máximo 15 minutos después de terminar el directo.
+# La métrica la publica la Lambda de Streaming al registrar cada grabación.
+resource "aws_cloudwatch_metric_alarm" "grabacion_lenta" {
+  alarm_name          = "${var.prefix}-grabacion-lenta"
+  alarm_description   = "Una grabación tardó más de 15 minutos en estar lista (RNF-08)"
+  namespace           = "StreamNote"
+  metric_name         = "GrabacionListaSegundos"
+  dimensions          = { Ambiente = local.ambiente }
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 900
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alertas.arn]
+}
+
+# RNF-01: disponibilidad medida de la API, hora por hora: avisa si baja de 99.5 %
+resource "aws_cloudwatch_metric_alarm" "disponibilidad" {
+  alarm_name          = "${var.prefix}-api-disponibilidad"
+  alarm_description   = "La API respondió con error a más del 0.5 % de las solicitudes en la última hora (RNF-01)"
+  comparison_operator = "LessThanThreshold"
+  threshold           = 99.5
+  evaluation_periods  = 1
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alertas.arn]
+
+  metric_query {
+    id          = "disponibilidad"
+    expression  = local.disponibilidad
+    label       = "Disponibilidad (%)"
+    return_data = true
+  }
+  metric_query {
+    id = "total"
+    metric {
+      namespace   = "AWS/ApiGateway"
+      metric_name = "Count"
+      dimensions  = { ApiId = var.api_id }
+      period      = 3600
+      stat        = "Sum"
+    }
+  }
+  metric_query {
+    id = "errores"
+    metric {
+      namespace   = "AWS/ApiGateway"
+      metric_name = "5xx"
+      dimensions  = { ApiId = var.api_id }
+      period      = 3600
+      stat        = "Sum"
+    }
+  }
 }
