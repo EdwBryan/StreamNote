@@ -52,6 +52,7 @@ export function loadConfig() {
     resources: {
       noteWritesQueueUrl: env('NOTE_WRITES_QUEUE_URL', 'http://localhost:5000/123456789012/streamnote-local-note-writes'),
       domainEventsQueueUrl: env('DOMAIN_EVENTS_QUEUE_URL', 'http://localhost:5000/123456789012/streamnote-local-domain-events'),
+      pushDeliveriesQueueUrl: env('PUSH_DELIVERIES_QUEUE_URL', 'http://localhost:5000/123456789012/streamnote-local-push-deliveries'),
       mediaJobsQueueUrl: env('MEDIA_JOBS_QUEUE_URL', 'http://localhost:5000/123456789012/streamnote-local-media-jobs'),
       eventBusName: env('EVENT_BUS_NAME', 'streamnote-local-bus'),
       recordingsBucket: env('RECORDINGS_BUCKET', 'streamnote-local-recordings'),

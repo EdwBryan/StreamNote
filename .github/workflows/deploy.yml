@@ -133,7 +133,7 @@ jobs:
       - name: Publicar la web
         working-directory: web
         env:
-          VITE_API_URL: ${{ env.API_URL }}
+          VITE_API_URL: ${{ env.WEB_URL }}/api
           VITE_WS_URL: ${{ env.WS_URL }}
           VITE_AUTH_MODE: ${{ env.AUTH_MODE }}
           VITE_COGNITO_DOMAIN: ${{ env.COGNITO_DOMAIN }}
@@ -146,18 +146,19 @@ jobs:
           aws s3 cp dist/assets "s3://$WEB_BUCKET/assets" --recursive --exclude "*" --include "*.wasm" --content-type application/wasm
           aws cloudfront create-invalidation --distribution-id "$CF_ID" --paths "/*"
 
-      # 4) Prueba después del deploy: la API responde y pide token.
+      # 4) La API solo acepta a CloudFront; una vez allí, sigue exigiendo sesión.
       #    La web no se prueba aquí porque CloudFront solo deja entrar desde Perú.
       - name: Probar la API
+        working-directory: infra/terraform/envs/aws
         run: |
           estado=$(curl -s -o /dev/null -w "%{http_code}" "$API_URL/me")
-          echo "GET /me sin token: $estado (se espera 401)"
+          echo "GET /me directo a API Gateway: $estado (se espera 403)"
+          test "$estado" = 403
+          origen=$(terraform output -raw origen_secreto)
+          echo "::add-mask::$origen"
+          estado=$(curl -s -o /dev/null -w "%{http_code}" "$API_URL/me" -H "x-origen-cloudfront: $origen")
+          echo "GET /me como CloudFront, sin token: $estado (se espera 401)"
           test "$estado" = 401
-          # El navegador pregunta con OPTIONS antes de cada llamada: si no recibe 2xx, la web no conecta
-          estado=$(curl -s -o /dev/null -w "%{http_code}" -X OPTIONS "$API_URL/me" \
-            -H "Origin: $WEB_URL" -H "Access-Control-Request-Method: GET" -H "Access-Control-Request-Headers: authorization")
-          echo "OPTIONS /me (preflight): $estado (se espera 2xx)"
-          case "$estado" in 2??) ;; *) exit 1 ;; esac
 
       - name: Resumen
         run: |

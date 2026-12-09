@@ -32,15 +32,22 @@ interface WsEvent {
 const deps = buildDeps({ realtime: 'relay' });
 
 export async function http(event: HttpEvent) {
+  // La API HTTP se sirve detrás de CloudFront y su WAF. La cabecera se agrega como
+  // custom origin header y evita que execute-api pueda usarse como atajo público.
+  const secreto = process.env.ORIGEN_SECRETO;
+  const origen = Object.fromEntries(Object.entries(event.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
+  if (secreto && origen['x-origen-cloudfront'] !== secreto) {
+    return { statusCode: 403, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'forbidden' }) };
+  }
   const method = event.requestContext.http.method.toUpperCase();
-  // API Gateway ya agrega las cabeceras CORS; solo falta responder 2xx a la consulta previa del navegador
+  // La web y la API comparten origen; OPTIONS se conserva para clientes compatibles.
   if (method === 'OPTIONS') return { statusCode: 204 };
   const stage = event.requestContext.stage && event.requestContext.stage !== '$default' ? `/${event.requestContext.stage}` : '';
   const path = event.rawPath.startsWith(stage) ? event.rawPath.slice(stage.length) || '/' : event.rawPath;
   const match = matchRoute(method, path);
   if (!match) return { statusCode: 404, body: JSON.stringify({ error: 'not_found' }) };
   const raw = event.body ? (event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString() : event.body) : '';
-  const headers = Object.fromEntries(Object.entries(event.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
+  const headers = origen;
   const res = await execute(match.route, {
     params: match.params,
     query: Object.fromEntries(new URLSearchParams(event.rawQueryString ?? '')),
@@ -52,6 +59,7 @@ export async function http(event: HttpEvent) {
 
 export const noteWrites = (event: SqsEvent) => eachRecord(event, (m) => applyAndAnnounce(deps, m));
 export const domainEvents = (event: SqsEvent) => eachRecord(event, (e) => handleDomainEvent(deps, e['detail-type'], e.detail));
+export const pushDeliveries = (event: SqsEvent) => eachRecord(event, (job) => deps.push.deliver(job));
 export const mediaJobs = (event: SqsEvent) =>
   eachRecord(event, (j) => (j.kind === 'ivs-recording-end' ? registerIvsRecording(deps, j) : processRecording(deps, j.streamId)));
 
@@ -74,6 +82,7 @@ export async function handler(event: HttpEvent | WsEvent | SqsEvent) {
   const queue = event.Records[0]?.eventSourceARN ?? '';
   if (queue.endsWith('-note-writes')) return noteWrites(event);
   if (queue.endsWith('-domain-events')) return domainEvents(event);
+  if (queue.endsWith('-push-deliveries')) return pushDeliveries(event);
   if (queue.endsWith('-media-jobs')) return mediaJobs(event);
   throw new Error(`Cola sin manejador: ${queue}`);
 }

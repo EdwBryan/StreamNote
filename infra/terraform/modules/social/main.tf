@@ -4,6 +4,7 @@
 #   note#<id>        comment#<fecha>#<id>        un comentario
 #   note#<id>        reaction#<tipo>#<usuario>   una reacción
 #   user#<id>        push#<hash del endpoint>    una suscripción de Web Push
+#   user#<id>        delivery#<id>               intento de entrega de Web Push
 #   channel#<canal>  conn#<id de conexión>       una conexión que escucha ese canal
 #   conn#<id>        meta                        la conexión: de quién es y qué canales escucha
 

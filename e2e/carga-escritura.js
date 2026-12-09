@@ -1,12 +1,12 @@
 // Prueba de escritura con k6 (RNF-03): crear nota, guardarla tres veces y crear un recordatorio.
-// Cada usuario borra lo que creó al terminar. El token va por variable de entorno y no se guarda.
-//   API_URL=https://... TOKEN=... k6 run e2e/carga-escritura.js
+// Cada usuario borra lo que creó al terminar. Token y secreto van por variable de entorno.
+//   API_URL=https://... TOKEN=... ORIGEN=... k6 run e2e/carga-escritura.js
 import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { uuidv4 } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
 
 const API = __ENV.API_URL;
-const params = (ruta) => ({ headers: { Authorization: `Bearer ${__ENV.TOKEN}`, 'Content-Type': 'application/json' }, tags: { ruta } });
+const params = (ruta) => ({ headers: { Authorization: `Bearer ${__ENV.TOKEN}`, 'Content-Type': 'application/json', 'x-origen-cloudfront': __ENV.ORIGEN }, tags: { ruta } });
 
 export const options = {
   stages: [

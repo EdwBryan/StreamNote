@@ -40,6 +40,7 @@ async function queueWithDlq(name: string, visibility: number, maxReceive: number
 
 await queueWithDlq('note-writes', 90, 3);
 const eventsArn = await queueWithDlq('domain-events', 30, 3);
+await queueWithDlq('push-deliveries', 30, 4);
 await queueWithDlq('media-jobs', 300, 10);
 
 const bus = `${prefix}-bus`;
