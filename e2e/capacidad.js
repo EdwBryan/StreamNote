@@ -1,12 +1,12 @@
 // Prueba de capacidad con k6 (RNF-09): 1 400 usuarios conectados a la vez, como en semana de evaluaciones.
 // Cada uno abre sus notas, sus avisos y sus comunidades y se queda leyendo unos segundos.
-// Correrla en dev, nunca en prod. El token va por variable de entorno y no se guarda.
-//   API_URL=https://... TOKEN=... k6 run e2e/capacidad.js
+// Correrla en dev, nunca en prod. Token y secreto van por variable de entorno.
+//   API_URL=https://... TOKEN=... ORIGEN=... k6 run e2e/capacidad.js
 import http from 'k6/http';
 import { check, sleep } from 'k6';
 
 const API = __ENV.API_URL;
-const headers = { Authorization: `Bearer ${__ENV.TOKEN}` };
+const headers = { Authorization: `Bearer ${__ENV.TOKEN}`, 'x-origen-cloudfront': __ENV.ORIGEN };
 
 export const options = {
   stages: [

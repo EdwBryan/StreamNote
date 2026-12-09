@@ -23,6 +23,12 @@ variable "zona_dns" {
   default     = ""
 }
 
+variable "api" {
+  description = "API HTTP servida en /api/* detrás de CloudFront y el secreto de origen que impide saltar el WAF"
+  type        = object({ domain = string, secreto = string })
+  sensitive   = true
+}
+
 variable "force_destroy" {
   description = "true en dev/qa: permite borrar el bucket aunque tenga archivos"
   type        = bool
@@ -136,10 +142,44 @@ resource "aws_cloudfront_distribution" "web" {
     origin_access_control_id = aws_cloudfront_origin_access_control.web.id
   }
 
+  # La API HTTP pasa por CloudFront para que el WAF también la proteja. El secreto solo
+  # viaja de CloudFront a API Gateway; las llamadas directas no lo conocen.
+  origin {
+    domain_name = var.api.domain
+    origin_id   = "api"
+    custom_origin_config {
+      http_port              = 80
+      https_port             = 443
+      origin_protocol_policy = "https-only"
+      origin_ssl_protocols   = ["TLSv1.2"]
+    }
+    custom_header {
+      name  = "x-origen-cloudfront"
+      value = var.api.secreto
+    }
+  }
+
   origin {
     domain_name              = var.grabaciones.domain
     origin_id                = "s3-grabaciones"
     origin_access_control_id = aws_cloudfront_origin_access_control.web.id
+  }
+
+  # /api/notes llega a API Gateway como /notes. No se almacena en caché porque los
+  # datos dependen del usuario autenticado.
+  ordered_cache_behavior {
+    path_pattern               = "/api/*"
+    target_origin_id           = "api"
+    viewer_protocol_policy     = "https-only"
+    allowed_methods            = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
+    cached_methods             = ["GET", "HEAD"]
+    cache_policy_id            = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad" # CachingDisabled
+    origin_request_policy_id   = "b689b0a8-53d0-40ab-baf2-68738e2966ac" # AllViewerExceptHostHeader
+    response_headers_policy_id = "67f7725c-6f97-4210-82d7-5512b31e9d03" # SecurityHeadersPolicy
+    function_association {
+      event_type   = "viewer-request"
+      function_arn = aws_cloudfront_function.api.arn
+    }
   }
 
   # Mismo dominio que la web: el navegador manda las cookies firmadas sin CORS
@@ -164,18 +204,10 @@ resource "aws_cloudfront_distribution" "web" {
     cache_policy_id        = "658327ea-f89d-4fab-a63d-7e88639e58f6" # política administrada CachingOptimized
     # Cabeceras de seguridad (HSTS, nosniff, X-Frame-Options...): política administrada SecurityHeadersPolicy
     response_headers_policy_id = "67f7725c-6f97-4210-82d7-5512b31e9d03"
-  }
-
-  # La app es una SPA: cualquier ruta (/notas, /comunidades/...) debe devolver index.html
-  custom_error_response {
-    error_code         = 403
-    response_code      = 200
-    response_page_path = "/index.html"
-  }
-  custom_error_response {
-    error_code         = 404
-    response_code      = 200
-    response_page_path = "/index.html"
+    function_association {
+      event_type   = "viewer-request"
+      function_arn = aws_cloudfront_function.spa.arn
+    }
   }
 
   restrictions {
@@ -242,6 +274,35 @@ resource "aws_route53_record" "web" {
     zone_id                = aws_cloudfront_distribution.web.hosted_zone_id
     evaluate_target_health = false
   }
+}
+
+# La SPA resuelve sus rutas sin extensión en index.html. Hacerlo antes de ir al origen
+# conserva los 403 y 404 verdaderos de /api/* para el navegador.
+resource "aws_cloudfront_function" "spa" {
+  name    = "${var.prefix}-spa"
+  runtime = "cloudfront-js-2.0"
+  publish = true
+  code    = <<-JS
+    function handler(event) {
+      var request = event.request;
+      if (request.uri.indexOf('.') === -1) request.uri = '/index.html';
+      return request;
+    }
+  JS
+}
+
+# API Gateway no conoce el prefijo público /api.
+resource "aws_cloudfront_function" "api" {
+  name    = "${var.prefix}-api"
+  runtime = "cloudfront-js-2.0"
+  publish = true
+  code    = <<-JS
+    function handler(event) {
+      var request = event.request;
+      request.uri = request.uri.replace(/^\/api/, '') || '/';
+      return request;
+    }
+  JS
 }
 
 # Solo esta distribución de CloudFront puede leer el bucket

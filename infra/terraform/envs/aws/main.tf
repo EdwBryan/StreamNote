@@ -225,6 +225,7 @@ module "web" {
   # prod usa el dominio tal cual; los demás ambientes, un subdominio (dev.<dominio>)
   zona_dns = var.dominio
   dominio  = var.dominio == "" ? "" : (var.stage == "prod" ? var.dominio : "${var.stage}.${var.dominio}")
+  api      = { domain = replace(module.api.api_url, "https://", ""), secreto = random_password.origen.result }
 }
 
 module "messaging" {
@@ -315,6 +316,13 @@ resource "random_password" "jwt" {
   special = false
 }
 
+# Solo CloudFront envía este valor al origen de la API. Se mantiene en el estado de
+# Terraform y en la configuración de Lambda, ambos restringidos al rol de despliegue.
+resource "random_password" "origen" {
+  length  = 48
+  special = false
+}
+
 # ---------- Cognito (inicio de sesión; el proveedor de Google se agrega con sus credenciales) ----------
 resource "aws_cognito_user_pool" "this" {
   name                     = "${local.prefix}-users"
@@ -376,18 +384,19 @@ resource "aws_iam_role_policy" "scheduler" {
 }
 
 module "api" {
-  source               = "../../modules/api"
-  providers            = { aws = aws.api }
-  prefix               = local.prefix
-  bundle_dir           = "${path.root}/../../../../backend/dist/lambda"
-  queue_arns           = module.messaging.queue_arns
-  event_bus_arn        = module.messaging.event_bus_arn
-  bucket_arn           = module.storage.bucket_arn
-  table_arn            = module.notifications.table_arn
-  db_cluster_arn       = module.database.cluster_arn
-  db_secret_arn        = module.database.secret_arn
-  scheduler_role_arn   = aws_iam_role.scheduler.arn
-  web_origins          = [module.web.url]
+  source             = "../../modules/api"
+  providers          = { aws = aws.api }
+  prefix             = local.prefix
+  bundle_dir         = "${path.root}/../../../../backend/dist/lambda"
+  queue_arns         = module.messaging.queue_arns
+  event_bus_arn      = module.messaging.event_bus_arn
+  bucket_arn         = module.storage.bucket_arn
+  table_arn          = module.notifications.table_arn
+  db_cluster_arn     = module.database.cluster_arn
+  db_secret_arn      = module.database.secret_arn
+  scheduler_role_arn = aws_iam_role.scheduler.arn
+  # La web llama a /api bajo su mismo dominio; no requiere CORS.
+  web_origins          = []
   stage                = var.stage
   jwt_issuer           = var.auth_mode == "cognito" ? "https://${aws_cognito_user_pool.this.endpoint}" : ""
   jwt_audience         = [aws_cognito_user_pool_client.web.id]
@@ -406,6 +415,7 @@ module "api" {
     COGNITO_ISSUER          = "https://${aws_cognito_user_pool.this.endpoint}"
     COGNITO_CLIENT_ID       = aws_cognito_user_pool_client.web.id
     JWT_SECRET              = random_password.jwt.result
+    ORIGEN_SECRETO          = random_password.origen.result
     DB_DRIVER               = "data-api"
     DB_CLUSTER_ARN          = module.database.cluster_arn
     DB_SECRET_ARN           = module.database.secret_arn
@@ -461,6 +471,12 @@ output "ws_url" {
 
 output "dashboard_url" {
   value = module.monitoring.dashboard_url
+}
+
+# La usa el pipeline para verificar el origen y los operadores autorizados para k6.
+output "origen_secreto" {
+  value     = random_password.origen.result
+  sensitive = true
 }
 
 output "web_url" {

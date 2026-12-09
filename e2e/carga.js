@@ -1,11 +1,11 @@
 // Prueba de carga de la API con k6: sube a 30 usuarios a la vez y mide latencia y errores.
-// El token es el de tu sesión en la web; va por variable de entorno y nunca se guarda.
-//   API_URL=https://... TOKEN=... k6 run e2e/carga.js
+// El token y el secreto de origen van por variable de entorno y nunca se guardan.
+//   API_URL=https://... TOKEN=... ORIGEN=... k6 run e2e/carga.js
 import http from 'k6/http';
 import { check, sleep } from 'k6';
 
 const API = __ENV.API_URL;
-const headers = { Authorization: `Bearer ${__ENV.TOKEN}` };
+const headers = { Authorization: `Bearer ${__ENV.TOKEN}`, 'x-origen-cloudfront': __ENV.ORIGEN };
 
 export const options = {
   stages: [

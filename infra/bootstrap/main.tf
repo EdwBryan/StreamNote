@@ -473,6 +473,14 @@ data "aws_iam_policy_document" "deploy_datos" {
     resources = ["arn:aws:cloudfront::${local.account}:origin-access-control/*"]
   }
   statement {
+    sid = "CloudFrontFunciones"
+    actions = [
+      "cloudfront:CreateFunction", "cloudfront:DescribeFunction", "cloudfront:GetFunction",
+      "cloudfront:UpdateFunction", "cloudfront:PublishFunction", "cloudfront:DeleteFunction",
+    ]
+    resources = ["arn:aws:cloudfront::${local.account}:function/${each.value.prefix}-*"]
+  }
+  statement {
     sid       = "CloudFrontCabeceras"
     actions   = ["cloudfront:GetResponseHeadersPolicy"]
     resources = ["arn:aws:cloudfront::${local.account}:response-headers-policy/*"]

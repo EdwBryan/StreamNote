@@ -281,10 +281,13 @@ resource "aws_lambda_event_source_mapping" "queues" {
 resource "aws_apigatewayv2_api" "http" {
   name          = "${var.prefix}-api"
   protocol_type = "HTTP"
-  cors_configuration {
-    allow_origins = var.web_origins
-    allow_methods = ["GET", "POST", "PUT", "PATCH", "DELETE"]
-    allow_headers = ["authorization", "content-type"]
+  dynamic "cors_configuration" {
+    for_each = length(var.web_origins) > 0 ? [1] : []
+    content {
+      allow_origins = var.web_origins
+      allow_methods = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+      allow_headers = ["authorization", "content-type"]
+    }
   }
 }
 

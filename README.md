@@ -174,8 +174,19 @@ Pruebas de carga con [k6](https://k6.io), siempre contra dev:
 | `e2e/carga-escritura.js` | Crear y guardar notas y recordatorios, p95 < 2 s por ruta (RNF-03) |
 | `e2e/capacidad.js` | 1 400 usuarios a la vez durante 8 minutos (RNF-09) |
 
-Necesitan la URL de la API (salida `api_url`) y el token de tu sesión en la web (en la consola del navegador: `copy(JSON.parse(localStorage['streamnote.session']).token)`). En una sola línea, para que el token no quede guardado:
+Las pruebas administrativas llaman directo a API Gateway: necesitan la salida `api_url`, el token de la sesión web y el secreto de origen. La web normal usa `/api` detrás de CloudFront y no conoce ese secreto.
 
 ```bash
-read -rsp "Token: " TOKEN && export TOKEN && docker run --rm -i -e API_URL=<api_url> -e TOKEN grafana/k6:0.54.0 run - < e2e/carga.js
+read -rsp "Token: " TOKEN && export TOKEN
+export ORIGEN=$(aws lambda get-function-configuration --function-name streamnote-dev-notas --query Environment.Variables.ORIGEN_SECRETO --output text)
+docker run --rm -i -e API_URL=<api_url> -e TOKEN -e ORIGEN grafana/k6:0.54.0 run - < e2e/carga.js
+```
+
+En PowerShell, copia el token desde la consola del navegador con `copy(JSON.parse(localStorage['streamnote.session']).token)` y luego usa:
+
+```powershell
+$env:TOKEN = (Get-Clipboard -Raw).Trim()
+$env:ORIGEN = aws lambda get-function-configuration --function-name streamnote-dev-notas --query Environment.Variables.ORIGEN_SECRETO --output text
+$env:TOKEN.Substring(0, 3) # debe mostrar eyJ
+docker run --rm -i -e API_URL -e TOKEN -e ORIGEN -v "${PWD}:/work" grafana/k6:0.54.0 run /work/e2e/carga.js
 ```
