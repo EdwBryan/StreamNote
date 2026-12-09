@@ -1,4 +1,6 @@
-# StreamNote
+<p align="center">
+  <img src="docs/marca/streamnote.png" alt="StreamNote" width="760">
+</p>
 
 Apuntes modulares, comunidades con permisos y clases en vivo donde los participantes comparten módulos de sus notas entre sí. Corre completa en tu computadora con Docker y en AWS con Terraform y GitHub Actions, con el mismo código.
 
@@ -10,25 +12,25 @@ Es el diseño completo. Para editar el diagrama, abre `docs/arquitectura/diagram
 
 ## Arrancar en local
 
-Necesitas **Docker Desktop** (o Docker Engine con Compose v2.20 o superior) y Chrome, Edge o Firefox.
+Necesitas Docker Desktop (o Docker Engine con Compose v2.20 o superior) y Chrome, Edge o Firefox.
 
 ```bash
 docker compose up --build
 ```
 
-La primera vez tarda unos minutos porque descarga imágenes y Terraform crea los recursos. Cuando veas `worker listo`, abre **http://localhost:5173**.
+La primera vez tarda unos minutos porque descarga imágenes y Terraform crea los recursos. Cuando veas `worker listo`, abre http://localhost:5173.
 
 Para probar los dos roles a la vez, entra con un correo en una ventana normal y con otro en una ventana de incógnito. No se pide contraseña: es un inicio de sesión de desarrollo que en AWS reemplaza Cognito.
 
 ### Recorrido de prueba
 
-1. **Ana** crea una comunidad privada y copia el código de invitación.
-2. **Beto** se une con el código, entra a la comunidad y pulsa «Pedir permiso para transmitir».
-3. Ana recibe el aviso, va a *Miembros* y le activa «Puede transmitir».
-4. Ana inicia un directo y pulsa «Compartir cámara». Beto recibe el aviso «está en vivo» y entra.
-5. Los dos toman apuntes en su propia nota de la sesión. Ana pasa el cursor sobre un módulo y pulsa «Compartir en el directo»; a Beto le aparece en «Lo que se comparte» y lo agrega a su nota, marcado con resaltador y el nombre de Ana.
-6. Ana termina el directo. En un minuto la grabación aparece en la comunidad como **provisional**. Beto puede «Pedir que se conserve»; Ana pulsa «Conservar».
-7. En «Mis notas», cada uno ordena sus notas en carpetas (panel «Mis archivos») y las abre como pestañas sobre la hoja. La nota del directo quedó sola en «Directos / [comunidad]», donde los miembros la ven en solo lectura; se puede mover a una carpeta propia (sigue vinculada, con la etiqueta «de [comunidad]») o desligar: la nota queda solo para su autor y la comunidad se queda con una copia congelada.
+1. Ana crea una comunidad privada y copia el código de invitación.
+2. Beto se une con el código, entra a la comunidad y pulsa "Pedir permiso para transmitir".
+3. Ana recibe el aviso, va a Miembros y le activa "Puede transmitir".
+4. Ana inicia un directo y pulsa "Compartir cámara". Beto recibe el aviso "está en vivo" y entra.
+5. Los dos toman apuntes en su propia nota de la sesión. Ana pasa el cursor sobre un módulo y pulsa "Compartir en el directo"; a Beto le aparece en "Lo que se comparte" y lo agrega a su nota, marcado con resaltador y el nombre de Ana.
+6. Ana termina el directo. En un minuto la grabación aparece en la comunidad como provisional. Beto puede "Pedir que se conserve"; Ana pulsa "Conservar".
+7. En "Mis notas", cada uno ordena sus notas en carpetas (panel "Mis archivos") y las abre como pestañas sobre la hoja. La nota del directo quedó sola en "Directos / [comunidad]", donde los miembros la ven en solo lectura; se puede mover a una carpeta propia (sigue vinculada, con la etiqueta "de [comunidad]") o desligar: la nota queda solo para su autor y la comunidad se queda con una copia congelada.
 
 ## Qué reemplaza a qué
 
@@ -44,7 +46,7 @@ Para probar los dos roles a la vez, entra con un correo en una ventana normal y 
 | IVS Chat y Web Push | WebSocket de la API | Interfaz `Realtime` |
 | Ciclo de vida de S3 | El worker borra lo provisional vencido | `EMULATE_S3_LIFECYCLE` |
 
-Los recursos de mensajería, almacenamiento y notificaciones los crea **Terraform** con los mismos módulos en los dos entornos: `infra/terraform/envs/local` apunta a moto e `infra/terraform/envs/aws` a AWS.
+Los recursos de mensajería, almacenamiento y notificaciones los crea Terraform con los mismos módulos en los dos entornos: `infra/terraform/envs/local` apunta a moto e `infra/terraform/envs/aws` a AWS.
 
 ## Cómo está armado
 
@@ -65,11 +67,11 @@ e2e/                 prueba con dos navegadores y cámara simulada
 
 Decisiones que vienen del documento de arquitectura:
 
-- **Autoguardado por cola.** `PUT /notes/:id` valida, deja la nota en SQS y responde 202 al instante. El consumidor la aplica solo si su versión es mayor que la guardada, así una escritura vieja que llega tarde no pisa a una nueva. Cada escritura lleva un `opId` para que un mensaje repetido no se aplique dos veces.
-- **Eventos de dominio.** Cada dominio publica en EventBridge (`MemberJoined`, `StreamStarted`, `RecordingReady`…); una regla los lleva a una cola y un consumidor decide a quién avisar.
-- **Permiso para transmitir.** Lo otorga el creador de la comunidad o un moderador; un miembro puede pedirlo.
-- **Tokens de video.** La API firma un token por directo y por acción (emitir o ver), como el token de reproducción de IVS. El servidor de video lo valida en cada conexión.
-- **Grabaciones provisionales.** Todo directo se graba, se une en un MP4 con una copia en audio y se sube a S3 con la etiqueta `estado=provisional`. Si quien transmitió o un moderador no la conserva, se borra al vencer el plazo; si la conserva, la etiqueta pasa a `conservada` y el ciclo de vida la baja a Glacier con el tiempo.
+- Autoguardado por cola. `PUT /notes/:id` valida, deja la nota en SQS y responde 202 al instante. El consumidor la aplica solo si su versión es mayor que la guardada, así una escritura vieja que llega tarde no pisa a una nueva. Cada escritura lleva un `opId` para que un mensaje repetido no se aplique dos veces.
+- Eventos de dominio. Cada dominio publica en EventBridge (`MemberJoined`, `StreamStarted`, `RecordingReady`…); una regla los lleva a una cola y un consumidor decide a quién avisar.
+- Permiso para transmitir. Lo otorga el creador de la comunidad o un moderador; un miembro puede pedirlo.
+- Tokens de video. La API firma un token por directo y por acción (emitir o ver), como el token de reproducción de IVS. El servidor de video lo valida en cada conexión.
+- Grabaciones provisionales. Todo directo se graba, se une en un MP4 con una copia en audio y se sube a S3 con la etiqueta `estado=provisional`. Si quien transmitió o un moderador no la conserva, se borra al vencer el plazo; si la conserva, la etiqueta pasa a `conservada` y el ciclo de vida la baja a Glacier con el tiempo.
 
 ## Pruebas
 
@@ -88,10 +90,10 @@ cd e2e && npm install && npx playwright install chromium && npm test         # n
 
 ## Problemas comunes
 
-- **El directo se queda en «Conectando…».** WebRTC necesita el puerto UDP 8189 libre. En Docker Desktop, MediaMTX anuncia `127.0.0.1`, así que el navegador debe estar en la misma computadora.
-- **Terraform falla al crear los recursos** (por ejemplo, sin acceso al registro de Terraform). Usa la alternativa con el SDK de AWS: `COMPOSE_PROFILES=sdk docker compose up`.
-- **Desaparecieron las grabaciones** después de reiniciar el contenedor `aws`. moto guarda todo en memoria; al volver a levantarlo, Terraform recrea los recursos pero vacíos.
-- **La grabación sale sin video.** El grabador guarda MP4, que admite H.264 y VP9 pero no VP8. La app pide uno de esos dos; si tu navegador no ofrece ninguno, se graba solo el audio.
+- El directo se queda en "Conectando…". WebRTC necesita el puerto UDP 8189 libre. En Docker Desktop, MediaMTX anuncia `127.0.0.1`, así que el navegador debe estar en la misma computadora.
+- Terraform falla al crear los recursos (por ejemplo, sin acceso al registro de Terraform). Usa la alternativa con el SDK de AWS: `COMPOSE_PROFILES=sdk docker compose up`.
+- Desaparecieron las grabaciones después de reiniciar el contenedor `aws`. moto guarda todo en memoria; al volver a levantarlo, Terraform recrea los recursos pero vacíos.
+- La grabación sale sin video. El grabador guarda MP4, que admite H.264 y VP9 pero no VP8. La app pide uno de esos dos; si tu navegador no ofrece ninguno, se graba solo el audio.
 
 ## Desarrollo sin Docker
 
@@ -112,23 +114,23 @@ npm --prefix web run dev
 
 Todo se despliega desde GitHub Actions; nadie aplica Terraform a mano salvo el bootstrap.
 
-1. **Bootstrap (una vez, y cuando cambian permisos):** `infra/bootstrap` crea el bucket del estado, el proveedor OIDC de GitHub y un rol por ambiente con permisos mínimos. Lo aplica una persona con permisos de administrador.
-2. **PR a `development`:** el workflow `plan` corre los tests, Checkov, el plan de Terraform, las reglas de OPA (`policies/`) e Infracost.
-3. **Merge:** `deploy` aplica Terraform, corre las migraciones por la Data API y sube la web. A `development` va a **dev** y a `main` va a **prod**, siempre con la aprobación de un integrante (environments de GitHub). `qa` es el paso de revisión entre los dos.
-4. **Drift:** cada mañana `drift` compara AWS con el código de cada ambiente con un rol de solo lectura y avisa por correo si algo cambió.
-5. **Destroy:** `destroy` (a mano, escribiendo «destruir») borra un ambiente para que no cobre.
+1. Bootstrap (una vez, y cuando cambian permisos): `infra/bootstrap` crea el bucket del estado, el proveedor OIDC de GitHub y un rol por ambiente con permisos mínimos. Lo aplica una persona con permisos de administrador.
+2. PR a `development`: el workflow `plan` corre los tests, Checkov, el plan de Terraform, las reglas de OPA (`policies/`) e Infracost.
+3. Merge: `deploy` aplica Terraform, corre las migraciones por la Data API y sube la web. A `development` va a dev y a `main` va a prod, siempre con la aprobación de un integrante (environments de GitHub). `qa` es el paso de revisión entre los dos.
+4. Drift: cada mañana `drift` compara AWS con el código de cada ambiente con un rol de solo lectura y avisa por correo si algo cambió.
+5. Destroy: `destroy` (a mano, escribiendo "destruir") borra un ambiente para que no cobre.
 
 ### Variables y secretos
 
 No hay llaves de AWS guardadas en ningún lado: GitHub entra con OIDC y asume el rol de cada ambiente. Lo único que hay que cargar es esto.
 
-**Bootstrap** (en tu terminal, antes de `terraform plan` en `infra/bootstrap`):
+Bootstrap (en tu terminal, antes de `terraform plan` en `infra/bootstrap`):
 
 | Variable | Para qué | Ejemplo |
 |---|---|---|
 | `TF_VAR_correos_alertas` | Correos que reciben las alertas de presupuesto | `'["equipo@ejemplo.com","otro@ejemplo.com"]'` |
 
-**GitHub, secretos de cada environment** (`dev`, `prod` y `drift`):
+GitHub, secretos de cada environment (`dev`, `prod` y `drift`):
 
 | Secreto | Para qué | Ejemplo |
 |---|---|---|
@@ -136,14 +138,14 @@ No hay llaves de AWS guardadas en ningún lado: GitHub entra con OIDC y asume el
 | `TF_STATE_BUCKET` | Bucket del estado de Terraform (salida `state_bucket`) | `streamnote-tfstate-123456789012` |
 | `ALERT_EMAIL` | Correo que recibe las alarmas de CloudWatch | `equipo@ejemplo.com` |
 
-**GitHub, secretos del repositorio:**
+GitHub, secretos del repositorio:
 
 | Secreto | Para qué | Cómo se obtiene |
 |---|---|---|
 | `VAPID_PUBLIC_KEY` y `VAPID_PRIVATE_KEY` | Firmar los avisos Web Push | `npx web-push generate-vapid-keys` |
 | `INFRACOST_CLI_AUTHENTICATION_TOKEN` | Estimar el costo en cada PR | `infracost auth login` y luego `infracost configure get api_key` |
 
-**GitHub, variables del repositorio:**
+GitHub, variables del repositorio:
 
 | Variable | Para qué | Ejemplo |
 |---|---|---|
