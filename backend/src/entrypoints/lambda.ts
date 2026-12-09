@@ -59,6 +59,7 @@ export async function http(event: HttpEvent) {
 
 export const noteWrites = (event: SqsEvent) => eachRecord(event, (m) => applyAndAnnounce(deps, m));
 export const domainEvents = (event: SqsEvent) => eachRecord(event, (e) => handleDomainEvent(deps, e['detail-type'], e.detail));
+export const pushDeliveries = (event: SqsEvent) => eachRecord(event, (job) => deps.push.deliver(job));
 export const mediaJobs = (event: SqsEvent) =>
   eachRecord(event, (j) => (j.kind === 'ivs-recording-end' ? registerIvsRecording(deps, j) : processRecording(deps, j.streamId)));
 
@@ -81,6 +82,7 @@ export async function handler(event: HttpEvent | WsEvent | SqsEvent) {
   const queue = event.Records[0]?.eventSourceARN ?? '';
   if (queue.endsWith('-note-writes')) return noteWrites(event);
   if (queue.endsWith('-domain-events')) return domainEvents(event);
+  if (queue.endsWith('-push-deliveries')) return pushDeliveries(event);
   if (queue.endsWith('-media-jobs')) return mediaJobs(event);
   throw new Error(`Cola sin manejador: ${queue}`);
 }

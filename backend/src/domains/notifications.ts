@@ -23,12 +23,11 @@ export async function notify(deps: Deps, userIds: string[], n: Notice) {
     const item = { userId, sk: `${createdAt}#${id}`, id, createdAt, read: false, ...n };
     await deps.notifications.put(item);
     await deps.realtime.publish({ channel: `user:${userId}`, type: 'notification', data: item }).catch(() => undefined);
-    // El aviso ya quedó guardado: si Web Push falla tras sus reintentos, se registra sin bloquear a los demás
-    const fallidos = await deps.push.send(userId, { title: n.title, body: n.body, link: n.link }).catch((e) => {
-      console.error('Web Push no se pudo enviar', e);
-      return 1;
+    // Cada navegador recibe un registro durable y un mensaje de cola independiente. El
+    // aviso dentro de la aplicación no depende de que su navegador acepte Web Push.
+    await deps.push.enqueue(userId, id, { title: n.title, body: n.body, link: n.link }).catch((e) => {
+      console.error('No se pudo encolar Web Push', { userId, tipo: n.type, error: (e as Error).message });
     });
-    if (fallidos) console.error('Aviso sin entregar por Web Push', { userId, tipo: n.type, fallidos });
   }
 }
 
