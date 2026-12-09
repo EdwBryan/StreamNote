@@ -151,11 +151,15 @@ jobs:
       - name: Probar la API
         working-directory: infra/terraform/envs/aws
         run: |
-          estado=$(curl -s -o /dev/null -w "%{http_code}" "$API_URL/me")
-          echo "GET /me directo a API Gateway: $estado (se espera 403)"
+          # Las rutas con sesión las corta antes el autorizador de Cognito (401); /auth/* no lo tiene y llega a la Lambda
+          estado=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$API_URL/auth/dev-login")
+          echo "POST /auth/dev-login directo a API Gateway: $estado (se espera 403)"
           test "$estado" = 403
           origen=$(terraform output -raw origen_secreto)
           echo "::add-mask::$origen"
+          estado=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$API_URL/auth/dev-login" -H "x-origen-cloudfront: $origen")
+          echo "POST /auth/dev-login como CloudFront: $estado (cualquiera menos 403)"
+          test "$estado" != 403
           estado=$(curl -s -o /dev/null -w "%{http_code}" "$API_URL/me" -H "x-origen-cloudfront: $origen")
           echo "GET /me como CloudFront, sin token: $estado (se espera 401)"
           test "$estado" = 401
