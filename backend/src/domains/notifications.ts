@@ -23,7 +23,11 @@ export async function notify(deps: Deps, userIds: string[], n: Notice) {
     const item = { userId, sk: `${createdAt}#${id}`, id, createdAt, read: false, ...n };
     await deps.notifications.put(item);
     await deps.realtime.publish({ channel: `user:${userId}`, type: 'notification', data: item }).catch(() => undefined);
-    await deps.push.send(userId, { title: n.title, body: n.body, link: n.link }).catch(() => undefined);
+    // Cada navegador recibe un registro durable y un mensaje de cola independiente. El
+    // aviso dentro de la aplicación no depende de que su navegador acepte Web Push.
+    await deps.push.enqueue(userId, id, { title: n.title, body: n.body, link: n.link }).catch((e) => {
+      console.error('No se pudo encolar Web Push', { userId, tipo: n.type, error: (e as Error).message });
+    });
   }
 }
 
@@ -146,22 +150,34 @@ async function publishDue(deps: Deps, r: { id: string; user_id: string; title: s
 
 /** Local: el worker llama a esto cada pocos segundos. SKIP LOCKED evita duplicados si hay dos workers. */
 export async function fireDueReminders(deps: Deps) {
-  const due = await deps.db.query(
-    `UPDATE reminders SET status = 'sent'
-     WHERE id IN (SELECT id FROM reminders WHERE status = 'pending' AND fire_at <= now()
-                  ORDER BY fire_at LIMIT 50 FOR UPDATE SKIP LOCKED)
-     RETURNING id, user_id, title, kind, ref_id`,
-  );
-  for (const r of due) await publishDue(deps, r);
-  return due.length;
+  // Publicar no forma parte de la transacción SQL. Solo se marca como enviado cuando el
+  // bus acepta el aviso; si falla, el rollback deja el recordatorio pendiente para el
+  // siguiente ciclo del worker.
+  return deps.db.tx(async (tx) => {
+    const due = await tx.query<{ id: string; user_id: string; title: string; kind: string; ref_id: string | null }>(
+      `SELECT id, user_id, title, kind, ref_id FROM reminders WHERE status = 'pending' AND fire_at <= now()
+       ORDER BY fire_at LIMIT 50 FOR UPDATE SKIP LOCKED`,
+    );
+    for (const r of due) {
+      await publishDue({ ...deps, db: tx }, r);
+      await tx.query(`UPDATE reminders SET status = 'sent' WHERE id = :id::uuid AND status = 'pending'`, { id: r.id });
+    }
+    return due.length;
+  });
 }
 
 export async function fireReminder(deps: Deps, id: string) {
-  const r = await deps.db.one(
-    `UPDATE reminders SET status = 'sent' WHERE id = :id::uuid AND status = 'pending' RETURNING id, user_id, title, kind, ref_id`,
+  // EventBridge Scheduler reintenta el evento si esta función falla. Publicar primero
+  // evita perder el aviso: un fallo al publicar conserva el estado pending para el intento
+  // siguiente. En el caso poco común de publicar y fallar antes del UPDATE, el aviso puede
+  // repetirse, que es preferible a descartarlo.
+  const r = await deps.db.one<{ id: string; user_id: string; title: string; kind: string; ref_id: string | null }>(
+    `SELECT id, user_id, title, kind, ref_id FROM reminders WHERE id = :id::uuid AND status = 'pending'`,
     { id },
   );
-  if (r) await publishDue(deps, r);
+  if (!r) return;
+  await publishDue(deps, r);
+  await deps.db.query(`UPDATE reminders SET status = 'sent' WHERE id = :id::uuid AND status = 'pending'`, { id });
 }
 
 const CreateReminder = z.object({

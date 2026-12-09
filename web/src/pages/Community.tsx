@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, formatDate, realtime } from '../api';
 import { useSession } from '../App';
+import { playHls, setRecordingCookies } from '../ivs';
 
 interface Member {
   id: string;
@@ -138,6 +139,9 @@ interface Recording {
   canKeep: boolean;
   videoUrl: string;
   audioUrl: string | null;
+  // Grabaciones de IVS: HLS por CloudFront, con cookies firmadas
+  hls: boolean;
+  cookies: Record<string, string> | null;
 }
 
 function StreamsTab({ c, manager }: { c: Community; manager: boolean }) {
@@ -230,7 +234,9 @@ function StreamsTab({ c, manager }: { c: Community; manager: boolean }) {
                 </span>
                 <span className="row-actions">
                   <button type="button" onClick={() => setPlaying({ id: r.id, kind: 'video' })}>Ver</button>
-                  {r.audioUrl && <button type="button" onClick={() => setPlaying({ id: r.id, kind: 'audio' })}>Escuchar</button>}
+                  {r.audioUrl && (
+                    <button type="button" onClick={() => setPlaying({ id: r.id, kind: 'audio' })}>{r.hls ? 'Versión liviana' : 'Escuchar'}</button>
+                  )}
                   {r.canKeep && <button type="button" className="primary" onClick={() => keep(r)}>Conservar</button>}
                   {r.status === 'provisional' && !r.canKeep && c.me && (
                     <button type="button" onClick={() => askKeep(r)}>Pedir que se conserve</button>
@@ -238,7 +244,9 @@ function StreamsTab({ c, manager }: { c: Community; manager: boolean }) {
                 </span>
               </div>
               {playing?.id === r.id &&
-                (playing.kind === 'video' ? (
+                (r.hls ? (
+                  <HlsVideo url={playing.kind === 'video' ? r.videoUrl : r.audioUrl!} cookies={r.cookies ?? {}} />
+                ) : playing.kind === 'video' ? (
                   <video controls autoPlay src={r.videoUrl} className="player" />
                 ) : (
                   <audio controls autoPlay src={r.audioUrl!} />
@@ -257,7 +265,7 @@ function StreamsTab({ c, manager }: { c: Community; manager: boolean }) {
               <input required minLength={3} maxLength={120} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Repaso para el parcial" />
             </label>
             <button className="primary">Iniciar directo</button>
-            <p className="muted small">Se avisará a todos los miembros. Puedes compartir cámara o pantalla.</p>
+            <p className="muted small">Se avisará a todos los miembros. En la página del directo verás cómo empezar a transmitir.</p>
           </form>
         ) : c.me ? (
           <div className="panel stack">
@@ -414,4 +422,20 @@ function MembersTab({ c, onChange }: { c: Community; onChange: () => void }) {
       </table>
     </div>
   );
+}
+
+function HlsVideo({ url, cookies }: { url: string; cookies: Record<string, string> }) {
+  const video = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    if (!video.current) return;
+    setRecordingCookies(cookies);
+    let alive = true;
+    let stop: (() => void) | undefined;
+    playHls(video.current, url).then((s) => (alive ? (stop = s) : s()));
+    return () => {
+      alive = false;
+      stop?.();
+    };
+  }, [url]);
+  return <video ref={video} controls autoPlay className="player" />;
 }

@@ -1,34 +1,36 @@
-# StreamNote
+<p align="center">
+  <img src="docs/marca/streamnote.png" alt="StreamNote" width="760">
+</p>
 
-Apuntes modulares, comunidades con permisos y clases en vivo donde los participantes comparten módulos de sus notas entre sí. Esta versión corre completa en tu computadora y está organizada para desplegarse después en AWS con Terraform sin reescribir el código.
+Apuntes modulares, comunidades con permisos y clases en vivo donde los participantes comparten módulos de sus notas entre sí. Corre completa en tu computadora con Docker y en AWS con Terraform y GitHub Actions, con el mismo código.
 
 ## Arquitectura en AWS
 
 ![Diagrama de arquitectura de StreamNote en AWS](docs/arquitectura/diagrama.png)
 
-Es el diseño completo. El video con Amazon IVS, la edición en vivo y los avisos push todavía se están construyendo. Para editar el diagrama, abre `docs/arquitectura/diagrama.excalidraw` en [excalidraw.com](https://excalidraw.com) (menú → Abrir).
+Es el diseño completo. Para editar el diagrama, abre `docs/arquitectura/diagrama.excalidraw` en [excalidraw.com](https://excalidraw.com) (menú → Abrir).
 
 ## Arrancar en local
 
-Necesitas **Docker Desktop** (o Docker Engine con Compose v2.20 o superior) y Chrome, Edge o Firefox.
+Necesitas Docker Desktop (o Docker Engine con Compose v2.20 o superior) y Chrome, Edge o Firefox.
 
 ```bash
 docker compose up --build
 ```
 
-La primera vez tarda unos minutos porque descarga imágenes y Terraform crea los recursos. Cuando veas `worker listo`, abre **http://localhost:5173**.
+La primera vez tarda unos minutos porque descarga imágenes y Terraform crea los recursos. Cuando veas `worker listo`, abre http://localhost:5173.
 
 Para probar los dos roles a la vez, entra con un correo en una ventana normal y con otro en una ventana de incógnito. No se pide contraseña: es un inicio de sesión de desarrollo que en AWS reemplaza Cognito.
 
 ### Recorrido de prueba
 
-1. **Ana** crea una comunidad privada y copia el código de invitación.
-2. **Beto** se une con el código, entra a la comunidad y pulsa «Pedir permiso para transmitir».
-3. Ana recibe el aviso, va a *Miembros* y le activa «Puede transmitir».
-4. Ana inicia un directo y pulsa «Compartir cámara». Beto recibe el aviso «está en vivo» y entra.
-5. Los dos toman apuntes en su propia nota de la sesión. Ana pasa el cursor sobre un módulo y pulsa «Compartir en el directo»; a Beto le aparece en «Lo que se comparte» y lo agrega a su nota, marcado con resaltador y el nombre de Ana.
-6. Ana termina el directo. En un minuto la grabación aparece en la comunidad como **provisional**. Beto puede «Pedir que se conserve»; Ana pulsa «Conservar».
-7. En «Mis notas», cada uno ordena sus notas en carpetas (panel «Mis archivos») y las abre como pestañas sobre la hoja. La nota del directo quedó sola en «Directos / [comunidad]», donde los miembros la ven en solo lectura; se puede mover a una carpeta propia (sigue vinculada, con la etiqueta «de [comunidad]») o desligar: la nota queda solo para su autor y la comunidad se queda con una copia congelada.
+1. Ana crea una comunidad privada y copia el código de invitación.
+2. Beto se une con el código, entra a la comunidad y pulsa "Pedir permiso para transmitir".
+3. Ana recibe el aviso, va a Miembros y le activa "Puede transmitir".
+4. Ana inicia un directo y pulsa "Compartir cámara". Beto recibe el aviso "está en vivo" y entra.
+5. Los dos toman apuntes en su propia nota de la sesión. Ana pasa el cursor sobre un módulo y pulsa "Compartir en el directo"; a Beto le aparece en "Lo que se comparte" y lo agrega a su nota, marcado con resaltador y el nombre de Ana.
+6. Ana termina el directo. En un minuto la grabación aparece en la comunidad como provisional. Beto puede "Pedir que se conserve"; Ana pulsa "Conservar".
+7. En "Mis notas", cada uno ordena sus notas en carpetas (panel "Mis archivos") y las abre como pestañas sobre la hoja. La nota del directo quedó sola en "Directos / [comunidad]", donde los miembros la ven en solo lectura; se puede mover a una carpeta propia (sigue vinculada, con la etiqueta "de [comunidad]") o desligar: la nota queda solo para su autor y la comunidad se queda con una copia congelada.
 
 ## Qué reemplaza a qué
 
@@ -40,11 +42,11 @@ Para probar los dos roles a la vez, entra con un correo en una ventana normal y 
 | SQS, EventBridge, S3, DynamoDB | moto (emulador de AWS) | Solo `AWS_ENDPOINT_URL` |
 | EventBridge Scheduler | El worker revisa la tabla cada 10 s | `SCHEDULER_MODE=poll` o `eventbridge` |
 | Cognito con Google | `/auth/dev-login` | `AUTH_MODE=local` o `cognito` |
-| Amazon IVS + grabación a S3 | MediaMTX (WebRTC WHIP/WHEP) + ffmpeg | `MEDIA_PROVIDER` (adaptador de IVS pendiente) |
+| Amazon IVS + grabación a S3 | MediaMTX (WebRTC WHIP/WHEP) + ffmpeg | `MEDIA_PROVIDER=mediamtx` o `ivs` |
 | IVS Chat y Web Push | WebSocket de la API | Interfaz `Realtime` |
 | Ciclo de vida de S3 | El worker borra lo provisional vencido | `EMULATE_S3_LIFECYCLE` |
 
-Los recursos de mensajería, almacenamiento y notificaciones los crea **Terraform** con los mismos módulos en los dos entornos: `infra/terraform/envs/local` apunta a moto e `infra/terraform/envs/aws` a AWS.
+Los recursos de mensajería, almacenamiento y notificaciones los crea Terraform con los mismos módulos en los dos entornos: `infra/terraform/envs/local` apunta a moto e `infra/terraform/envs/aws` a AWS.
 
 ## Cómo está armado
 
@@ -65,11 +67,11 @@ e2e/                 prueba con dos navegadores y cámara simulada
 
 Decisiones que vienen del documento de arquitectura:
 
-- **Autoguardado por cola.** `PUT /notes/:id` valida, deja la nota en SQS y responde 202 al instante. El consumidor la aplica solo si su versión es mayor que la guardada, así una escritura vieja que llega tarde no pisa a una nueva. Cada escritura lleva un `opId` para que un mensaje repetido no se aplique dos veces.
-- **Eventos de dominio.** Cada dominio publica en EventBridge (`MemberJoined`, `StreamStarted`, `RecordingReady`…); una regla los lleva a una cola y un consumidor decide a quién avisar.
-- **Permiso para transmitir.** Lo otorga el creador de la comunidad o un moderador; un miembro puede pedirlo.
-- **Tokens de video.** La API firma un token por directo y por acción (emitir o ver), como el token de reproducción de IVS. El servidor de video lo valida en cada conexión.
-- **Grabaciones provisionales.** Todo directo se graba, se une en un MP4 con una copia en audio y se sube a S3 con la etiqueta `estado=provisional`. Si quien transmitió o un moderador no la conserva, se borra al vencer el plazo; si la conserva, la etiqueta pasa a `conservada` y el ciclo de vida la baja a Glacier con el tiempo.
+- Autoguardado por cola. `PUT /notes/:id` valida, deja la nota en SQS y responde 202 al instante. El consumidor la aplica solo si su versión es mayor que la guardada, así una escritura vieja que llega tarde no pisa a una nueva. Cada escritura lleva un `opId` para que un mensaje repetido no se aplique dos veces.
+- Eventos de dominio. Cada dominio publica en EventBridge (`MemberJoined`, `StreamStarted`, `RecordingReady`…); una regla los lleva a una cola y un consumidor decide a quién avisar.
+- Permiso para transmitir. Lo otorga el creador de la comunidad o un moderador; un miembro puede pedirlo.
+- Tokens de video. La API firma un token por directo y por acción (emitir o ver), como el token de reproducción de IVS. El servidor de video lo valida en cada conexión.
+- Grabaciones provisionales. Todo directo se graba, se une en un MP4 con una copia en audio y se sube a S3 con la etiqueta `estado=provisional`. Si quien transmitió o un moderador no la conserva, se borra al vencer el plazo; si la conserva, la etiqueta pasa a `conservada` y el ciclo de vida la baja a Glacier con el tiempo.
 
 ## Pruebas
 
@@ -88,10 +90,10 @@ cd e2e && npm install && npx playwright install chromium && npm test         # n
 
 ## Problemas comunes
 
-- **El directo se queda en «Conectando…».** WebRTC necesita el puerto UDP 8189 libre. En Docker Desktop, MediaMTX anuncia `127.0.0.1`, así que el navegador debe estar en la misma computadora.
-- **Terraform falla al crear los recursos** (por ejemplo, sin acceso al registro de Terraform). Usa la alternativa con el SDK de AWS: `COMPOSE_PROFILES=sdk docker compose up`.
-- **Desaparecieron las grabaciones** después de reiniciar el contenedor `aws`. moto guarda todo en memoria; al volver a levantarlo, Terraform recrea los recursos pero vacíos.
-- **La grabación sale sin video.** El grabador guarda MP4, que admite H.264 y VP9 pero no VP8. La app pide uno de esos dos; si tu navegador no ofrece ninguno, se graba solo el audio.
+- El directo se queda en "Conectando…". WebRTC necesita el puerto UDP 8189 libre. En Docker Desktop, MediaMTX anuncia `127.0.0.1`, así que el navegador debe estar en la misma computadora.
+- Terraform falla al crear los recursos (por ejemplo, sin acceso al registro de Terraform). Usa la alternativa con el SDK de AWS: `COMPOSE_PROFILES=sdk docker compose up`.
+- Desaparecieron las grabaciones después de reiniciar el contenedor `aws`. moto guarda todo en memoria; al volver a levantarlo, Terraform recrea los recursos pero vacíos.
+- La grabación sale sin video. El grabador guarda MP4, que admite H.264 y VP9 pero no VP8. La app pide uno de esos dos; si tu navegador no ofrece ninguno, se graba solo el audio.
 
 ## Desarrollo sin Docker
 
@@ -110,16 +112,81 @@ npm --prefix web run dev
 
 ## Desplegar en AWS
 
-`infra/terraform/envs/aws` ya declara colas, bus, bucket, tabla, Aurora con Data API, las cuatro Lambda, API Gateway, Cognito y el rol de Scheduler. **Todavía no se ha aplicado**: revisa el `terraform plan` con calma antes de crear nada.
+Todo se despliega desde GitHub Actions; nadie aplica Terraform a mano salvo el bootstrap.
 
-1. `cd backend && npm run build:lambda`
-2. Crea `prod.tfvars` con `vpc_id`, `private_subnet_ids` (dos zonas) y `web_origins`.
-3. `terraform init && terraform plan -var-file=prod.tfvars`
-4. Migraciones: la Data API no ejecuta archivos con varias sentencias. Córrelas una vez con `npm run migrate` desde una máquina con acceso al clúster (por ejemplo, un túnel de Session Manager).
+1. Bootstrap (una vez, y cuando cambian permisos): `infra/bootstrap` crea el bucket del estado, el proveedor OIDC de GitHub y un rol por ambiente con permisos mínimos. Lo aplica una persona con permisos de administrador.
+2. PR a `development`: el workflow `plan` corre los tests, Checkov, el plan de Terraform, las reglas de OPA (`policies/`) e Infracost.
+3. Merge: `deploy` aplica Terraform, corre las migraciones por la Data API y sube la web. A `development` va a dev y a `main` va a prod, siempre con la aprobación de un integrante (environments de GitHub). `qa` es el paso de revisión entre los dos.
+4. Drift: cada mañana `drift` compara AWS con el código de cada ambiente con un rol de solo lectura y avisa por correo si algo cambió.
+5. Destroy: `destroy` (a mano, escribiendo "destruir") borra un ambiente para que no cobre.
 
-Lo que falta para producción:
+### Variables y secretos
 
-- Adaptador de **Amazon IVS** que implemente la interfaz `MediaServer` ([media.ts](backend/src/core/media.ts)). Mientras no exista, las rutas de video responden 501 y el resto de la app funciona.
-- **IVS Chat** para el chat y los módulos compartidos (eventos `SendEvent`), y **Web Push** para los avisos. Hoy en AWS los avisos quedan en DynamoDB sin empujarse.
-- Una capa de Lambda con **ffmpeg** para `media-jobs`.
-- La web en **S3 + CloudFront** (`npm --prefix web run build`).
+No hay llaves de AWS guardadas en ningún lado: GitHub entra con OIDC y asume el rol de cada ambiente. Lo único que hay que cargar es esto.
+
+Bootstrap (en tu terminal, antes de `terraform plan` en `infra/bootstrap`):
+
+| Variable | Para qué | Ejemplo |
+|---|---|---|
+| `TF_VAR_correos_alertas` | Correos que reciben las alertas de presupuesto | `'["equipo@ejemplo.com","otro@ejemplo.com"]'` |
+
+GitHub, secretos de cada environment (`dev`, `prod` y `drift`):
+
+| Secreto | Para qué | Ejemplo |
+|---|---|---|
+| `AWS_ROLE_ARN` | Rol que asume el workflow (salida `role_arns` del bootstrap; `drift` usa `drift_role_arn`) | `arn:aws:iam::123456789012:role/lab09-github-actions-dev` |
+| `TF_STATE_BUCKET` | Bucket del estado de Terraform (salida `state_bucket`) | `streamnote-tfstate-123456789012` |
+| `ALERT_EMAIL` | Correo que recibe las alarmas de CloudWatch | `equipo@ejemplo.com` |
+
+GitHub, secretos del repositorio:
+
+| Secreto | Para qué | Cómo se obtiene |
+|---|---|---|
+| `VAPID_PUBLIC_KEY` y `VAPID_PRIVATE_KEY` | Firmar los avisos Web Push | `npx web-push generate-vapid-keys` |
+| `INFRACOST_CLI_AUTHENTICATION_TOKEN` | Estimar el costo en cada PR | `infracost auth login` y luego `infracost configure get api_key` |
+
+GitHub, variables del repositorio:
+
+| Variable | Para qué | Ejemplo |
+|---|---|---|
+| `AWS_REGION` | Región de todo el proyecto | `us-east-1` |
+| `DOMINIO` | Opcional: dominio propio comprado en Route 53. Vacío = el link de CloudFront | `streamnote.click` |
+
+Se cargan sin que el valor quede en el historial de la terminal:
+
+```bash
+gh secret set AWS_ROLE_ARN --env dev        # pide el valor
+gh secret set VAPID_PRIVATE_KEY             # del repositorio
+gh variable set AWS_REGION --body us-east-1
+```
+
+En local no hace falta nada de esto: `docker compose` trae valores para todo. Si quieres cambiar alguno, copia `.env.example` como `.env`.
+
+## Monitoreo
+
+El dashboard de CloudWatch de cada ambiente (salida `dashboard_url`) muestra el uso de endpoints, métodos, códigos de estado, IPs y latencia por ruta a partir de los logs de acceso de la API, la disponibilidad medida, la espera de las colas, el tiempo hasta que una grabación está lista y las métricas de Lambda, Aurora, DynamoDB, CloudFront, WAF e IVS. Las mismas consultas quedan guardadas en Logs Insights. Las alarmas avisan por correo (SNS).
+
+Pruebas de carga con [k6](https://k6.io), siempre contra dev:
+
+| Script | Qué mide |
+|---|---|
+| `e2e/carga.js` | Lecturas de la web, 30 usuarios (RNF-12) |
+| `e2e/carga-escritura.js` | Crear y guardar notas y recordatorios, p95 < 2 s por ruta (RNF-03) |
+| `e2e/capacidad.js` | 1 400 usuarios a la vez durante 8 minutos (RNF-09) |
+
+Las pruebas administrativas llaman directo a API Gateway: necesitan la salida `api_url`, el token de la sesión web y el secreto de origen. La web normal usa `/api` detrás de CloudFront y no conoce ese secreto.
+
+```bash
+read -rsp "Token: " TOKEN && export TOKEN
+export ORIGEN=$(aws lambda get-function-configuration --function-name streamnote-dev-notas --query Environment.Variables.ORIGEN_SECRETO --output text)
+docker run --rm -i -e API_URL=<api_url> -e TOKEN -e ORIGEN grafana/k6:0.54.0 run - < e2e/carga.js
+```
+
+En PowerShell, copia el token desde la consola del navegador con `copy(JSON.parse(localStorage['streamnote.session']).token)` y luego usa:
+
+```powershell
+$env:TOKEN = (Get-Clipboard -Raw).Trim()
+$env:ORIGEN = aws lambda get-function-configuration --function-name streamnote-dev-notas --query Environment.Variables.ORIGEN_SECRETO --output text
+$env:TOKEN.Substring(0, 3) # debe mostrar eyJ
+docker run --rm -i -e API_URL -e TOKEN -e ORIGEN -v "${PWD}:/work" grafana/k6:0.54.0 run /work/e2e/carga.js
+```

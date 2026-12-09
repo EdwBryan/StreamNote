@@ -550,8 +550,8 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
         )}
       </div>
 
-      {watchers.length > 0 && <p className="muted">Viendo ahora: {watchers.join(', ')}</p>}
-      {liveError && <p className="error">{liveError}</p>}
+      {!compact && watchers.length > 0 && <p className="muted note-live">Viendo ahora: {watchers.join(', ')}</p>}
+      {liveError && <p className="error note-live">{liveError}</p>}
 
       {!editable && (
         <p className="readonly-notice" role="status">
@@ -560,8 +560,9 @@ export const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEdito
       )}
 
       {modules.length ? <GridFrame>{grid}</GridFrame> : <p className="muted empty-note">Esta nota está vacía.</p>}
-      <Reactions noteId={noteId} />
-      <Comments noteId={noteId} isOwner={loaded.isOwner ?? false} />
+      {/* En el directo la nota es solo tuya: reacciones y comentarios quedan para cuando se comparta */}
+      {!compact && <Reactions noteId={noteId} />}
+      {!compact && <Comments noteId={noteId} isOwner={loaded.isOwner ?? false} />}
 
       {editable && (
         <div className="add-bar" role="group" aria-label="Agregar módulo">

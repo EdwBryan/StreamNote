@@ -17,6 +17,7 @@ function clientOptions(cfg: Config) {
 export const keys = {
   user: (userId: string) => `user#${userId}`,
   push: (endpoint: string) => `push#${createHash('sha256').update(endpoint).digest('hex').slice(0, 32)}`,
+  delivery: (id: string) => `delivery#${id}`,
   connection: (connectionId: string) => `conn#${connectionId}`,
   channel: (channel: string) => `channel#${channel}`,
   note: (noteId: string) => `note#${noteId}`,
@@ -25,6 +26,20 @@ export const keys = {
 };
 
 export interface PushSubscription { endpoint: string; keys: { p256dh: string; auth: string } }
+export interface PushPayload { title: string; body: string; link?: string }
+export type PushDeliveryStatus = 'queued' | 'retrying' | 'delivered' | 'expired' | 'failed';
+export interface PushDelivery {
+  id: string;
+  noticeId: string;
+  sub: PushSubscription;
+  payload: PushPayload;
+  status: PushDeliveryStatus;
+  attempts: number;
+  createdAt: string;
+  lastAttemptAt?: string;
+  lastError?: string;
+  expiresAt: number;
+}
 export interface ConnectionUser { id: string; name: string }
 export interface ChannelConnection { connectionId: string; userId: string; userName: string }
 export interface ConnectionMeta { userId: string; userName: string; channels: string[] }
@@ -69,6 +84,46 @@ export class SocialStore {
         Key: { pk: keys.user(userId), sk: keys.push(endpoint) },
       }),
     );
+  }
+
+  /** Registro durable de una entrega concreta; TTL evita acumular el historial indefinidamente. */
+  async createPushDelivery(userId: string, delivery: PushDelivery) {
+    await this.doc.send(new PutCommand({
+      TableName: this.cfg.resources.socialTable,
+      Item: { pk: keys.user(userId), sk: keys.delivery(delivery.id), ...delivery },
+    }));
+  }
+
+  async pushDelivery(userId: string, id: string): Promise<PushDelivery | null> {
+    const result = await this.doc.send(new GetCommand({
+      TableName: this.cfg.resources.socialTable,
+      Key: { pk: keys.user(userId), sk: keys.delivery(id) },
+    }));
+    return (result.Item as PushDelivery | undefined) ?? null;
+  }
+
+  /** Suma el intento antes de llamar al proveedor para que hasta un timeout quede auditado. */
+  async startPushAttempt(userId: string, id: string): Promise<PushDelivery | null> {
+    const result = await this.doc.send(new UpdateCommand({
+      TableName: this.cfg.resources.socialTable,
+      Key: { pk: keys.user(userId), sk: keys.delivery(id) },
+      UpdateExpression: 'SET #status = :status, lastAttemptAt = :at ADD attempts :one',
+      ConditionExpression: 'attribute_exists(pk)',
+      ExpressionAttributeNames: { '#status': 'status' },
+      ExpressionAttributeValues: { ':status': 'retrying', ':at': new Date().toISOString(), ':one': 1 },
+      ReturnValues: 'ALL_NEW',
+    }));
+    return (result.Attributes as PushDelivery | undefined) ?? null;
+  }
+
+  async finishPushDelivery(userId: string, id: string, status: Extract<PushDeliveryStatus, 'delivered' | 'expired' | 'failed'>, lastError?: string) {
+    await this.doc.send(new UpdateCommand({
+      TableName: this.cfg.resources.socialTable,
+      Key: { pk: keys.user(userId), sk: keys.delivery(id) },
+      UpdateExpression: 'SET #status = :status, lastError = :error, finishedAt = :at',
+      ExpressionAttributeNames: { '#status': 'status' },
+      ExpressionAttributeValues: { ':status': status, ':error': lastError, ':at': new Date().toISOString() },
+    }));
   }
 
   async addComment(noteId: string, comment: Comment) {
