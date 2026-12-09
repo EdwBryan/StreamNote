@@ -103,7 +103,7 @@ resource "aws_wafv2_web_acl" "web" {
     }
     statement {
       rate_based_statement {
-        limit                 = 300
+        limit                 = 3000 # RNF-06: un aula o el campus salen por una sola IP
         evaluation_window_sec = 300
         aggregate_key_type    = "IP"
       }

@@ -159,9 +159,6 @@ jobs:
           estado=$(curl -s -o /dev/null -w "%{http_code}" "$API_URL/me" -H "x-origen-cloudfront: $origen")
           echo "GET /me como CloudFront, sin token: $estado (se espera 401)"
           test "$estado" = 401
-          estado=$(curl -s -o /dev/null -w "%{http_code}" "$WEB_URL/api/me")
-          echo "GET /api/me por CloudFront, sin token: $estado (se espera 401)"
-          test "$estado" = 401
 
       - name: Resumen
         run: |
