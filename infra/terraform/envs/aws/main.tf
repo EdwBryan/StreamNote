@@ -170,6 +170,12 @@ variable "db_min_acu" {
   default     = 0
 }
 
+variable "db_max_acu" {
+  description = "Máximo de Aurora. Con 1 400 usuarios, 4 ACU llegó al 100 % de CPU (prueba de capacidad del 08/12)"
+  type        = number
+  default     = 4
+}
+
 variable "backup_retention_days" {
   description = "Días que AWS Backup guarda cada copia"
   type        = number
@@ -289,6 +295,7 @@ module "database" {
   subnet_ids          = module.network.private_subnet_ids
   with_reader         = var.db_with_reader
   min_acu             = var.db_min_acu
+  max_acu             = var.db_max_acu
   deletion_protection = var.is_prod
 }
 
