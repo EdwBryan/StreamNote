@@ -410,38 +410,39 @@ module "api" {
     parameter_arns              = module.video.parameter_arns
   }
   environment = {
-    STAGE                   = var.stage
-    AUTH_MODE               = var.auth_mode
-    COGNITO_ISSUER          = "https://${aws_cognito_user_pool.this.endpoint}"
-    COGNITO_CLIENT_ID       = aws_cognito_user_pool_client.web.id
-    JWT_SECRET              = random_password.jwt.result
-    ORIGEN_SECRETO          = random_password.origen.result
-    DB_DRIVER               = "data-api"
-    DB_CLUSTER_ARN          = module.database.cluster_arn
-    DB_SECRET_ARN           = module.database.secret_arn
-    NOTE_WRITES_QUEUE_URL   = module.messaging.queue_urls["note-writes"]
-    DOMAIN_EVENTS_QUEUE_URL = module.messaging.queue_urls["domain-events"]
-    MEDIA_JOBS_QUEUE_URL    = module.messaging.queue_urls["media-jobs"]
-    EVENT_BUS_NAME          = module.messaging.event_bus_name
-    RECORDINGS_BUCKET       = module.storage.bucket_name
-    NOTIFICATIONS_TABLE     = module.notifications.table_name
-    SCHEDULER_MODE          = "eventbridge"
-    SCHEDULER_TARGET_ARN    = module.messaging.queue_arns["domain-events"]
-    SCHEDULER_ROLE_ARN      = aws_iam_role.scheduler.arn
-    MEDIA_PROVIDER          = "ivs"
-    IVS_PREFIX              = local.prefix
-    IVS_TAGS                = jsonencode(merge(local.etiquetas, { servicio = "video" }))
-    IVS_RECORDING_CONFIG    = module.video.recording_configuration_arn
-    IVS_PLAYBACK_KEY_PARAM  = module.video.llave_reproduccion_param
-    RECORDINGS_KEY_PARAM    = module.video.llave_grabaciones_param
-    RECORDINGS_KEY_PAIR_ID  = module.video.cloudfront_key_pair_id
-    REALTIME_MODE           = "websocket"
-    EMULATE_S3_LIFECYCLE    = "false"
-    WEB_ORIGIN              = module.web.url
-    SOCIAL_TABLE            = module.social.table_name
-    VAPID_PUBLIC_PARAM      = var.vapid_public_key == "" ? "" : aws_ssm_parameter.vapid_publica[0].name
-    VAPID_PRIVATE_PARAM     = var.vapid_private_key == "" ? "" : aws_ssm_parameter.vapid_privada[0].name
-    PUSH_SUBJECT            = module.web.url
+    STAGE                     = var.stage
+    AUTH_MODE                 = var.auth_mode
+    COGNITO_ISSUER            = "https://${aws_cognito_user_pool.this.endpoint}"
+    COGNITO_CLIENT_ID         = aws_cognito_user_pool_client.web.id
+    JWT_SECRET                = random_password.jwt.result
+    ORIGEN_SECRETO            = random_password.origen.result
+    DB_DRIVER                 = "data-api"
+    DB_CLUSTER_ARN            = module.database.cluster_arn
+    DB_SECRET_ARN             = module.database.secret_arn
+    NOTE_WRITES_QUEUE_URL     = module.messaging.queue_urls["note-writes"]
+    DOMAIN_EVENTS_QUEUE_URL   = module.messaging.queue_urls["domain-events"]
+    PUSH_DELIVERIES_QUEUE_URL = module.messaging.queue_urls["push-deliveries"]
+    MEDIA_JOBS_QUEUE_URL      = module.messaging.queue_urls["media-jobs"]
+    EVENT_BUS_NAME            = module.messaging.event_bus_name
+    RECORDINGS_BUCKET         = module.storage.bucket_name
+    NOTIFICATIONS_TABLE       = module.notifications.table_name
+    SCHEDULER_MODE            = "eventbridge"
+    SCHEDULER_TARGET_ARN      = module.messaging.queue_arns["domain-events"]
+    SCHEDULER_ROLE_ARN        = aws_iam_role.scheduler.arn
+    MEDIA_PROVIDER            = "ivs"
+    IVS_PREFIX                = local.prefix
+    IVS_TAGS                  = jsonencode(merge(local.etiquetas, { servicio = "video" }))
+    IVS_RECORDING_CONFIG      = module.video.recording_configuration_arn
+    IVS_PLAYBACK_KEY_PARAM    = module.video.llave_reproduccion_param
+    RECORDINGS_KEY_PARAM      = module.video.llave_grabaciones_param
+    RECORDINGS_KEY_PAIR_ID    = module.video.cloudfront_key_pair_id
+    REALTIME_MODE             = "websocket"
+    EMULATE_S3_LIFECYCLE      = "false"
+    WEB_ORIGIN                = module.web.url
+    SOCIAL_TABLE              = module.social.table_name
+    VAPID_PUBLIC_PARAM        = var.vapid_public_key == "" ? "" : aws_ssm_parameter.vapid_publica[0].name
+    VAPID_PRIVATE_PARAM       = var.vapid_private_key == "" ? "" : aws_ssm_parameter.vapid_privada[0].name
+    PUSH_SUBJECT              = module.web.url
 
   }
 }

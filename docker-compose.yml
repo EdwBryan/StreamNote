@@ -20,6 +20,7 @@ x-backend-env: &backend-env
   AWS_SECRET_ACCESS_KEY: test
   NOTE_WRITES_QUEUE_URL: http://aws:5000/123456789012/streamnote-local-note-writes
   DOMAIN_EVENTS_QUEUE_URL: http://aws:5000/123456789012/streamnote-local-domain-events
+  PUSH_DELIVERIES_QUEUE_URL: http://aws:5000/123456789012/streamnote-local-push-deliveries
   MEDIA_JOBS_QUEUE_URL: http://aws:5000/123456789012/streamnote-local-media-jobs
   EVENT_BUS_NAME: streamnote-local-bus
   RECORDINGS_BUCKET: streamnote-local-recordings

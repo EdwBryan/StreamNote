@@ -117,6 +117,9 @@ locals {
     cola_eventos = [
       { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"], Resource = var.queue_arns["domain-events"] },
     ]
+    cola_push = [
+      { Effect = "Allow", Action = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"], Resource = var.queue_arns["push-deliveries"] },
+    ]
     cola_media = [
       { Effect = "Allow", Action = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"], Resource = var.queue_arns["media-jobs"] },
     ]
@@ -158,7 +161,7 @@ locals {
     comunidades    = { timeout = 15, memory = 512, permisos = ["db", "eventos"] }
     notas          = { timeout = 30, memory = 512, permisos = ["db", "eventos", "cola_notas", "social", "websocket", "archivos"] }
     tareas         = { timeout = 15, memory = 512, permisos = ["db", "recordatorios"] }
-    notificaciones = { timeout = 20, memory = 512, permisos = ["db", "eventos", "cola_eventos", "recordatorios", "notificaciones", "social", "vapid", "websocket"] }
+    notificaciones = { timeout = 20, memory = 512, permisos = ["db", "eventos", "cola_eventos", "cola_push", "recordatorios", "notificaciones", "social", "vapid", "websocket"] }
     streaming      = { timeout = 300, memory = 512, permisos = ["db", "eventos", "cola_media", "recordatorios", "grabaciones", "video"] }
   }
 
@@ -176,9 +179,10 @@ locals {
 
   # Qué cola lee cada dominio
   colas = {
-    note-writes   = "notas"
-    domain-events = "notificaciones"
-    media-jobs    = "streaming"
+    note-writes     = "notas"
+    domain-events   = "notificaciones"
+    push-deliveries = "notificaciones"
+    media-jobs      = "streaming"
   }
 
   # Qué Lambda atiende cada ruta de la API. API Gateway elige la ruta más específica.
