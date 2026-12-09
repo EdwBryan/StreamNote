@@ -7,7 +7,6 @@
 #
 # Lo aplica el pipeline (.github/workflows/deploy.yml): development → dev y main → prod, los dos
 # con aprobación. qa no despliega. destroy.yml borra el ambiente que se elija.
-# Pendiente (fase 2): adaptador de Amazon IVS (MEDIA_PROVIDER=ivs) e IVS Chat.
 
 terraform {
   required_version = ">= 1.10"
@@ -23,6 +22,10 @@ terraform {
     random = {
       source  = "hashicorp/random"
       version = "~> 3.6"
+    }
+    tls = {
+      source  = "hashicorp/tls"
+      version = "~> 4.0"
     }
   }
 
@@ -120,6 +123,14 @@ provider "aws" {
   }
 }
 
+provider "aws" {
+  alias  = "video"
+  region = "us-east-1"
+  default_tags {
+    tags = merge(local.etiquetas, { servicio = "video" })
+  }
+}
+
 variable "stage" {
   description = "dev, qa o prod"
   type        = string
@@ -133,6 +144,12 @@ variable "auth_mode" {
     condition     = contains(["cognito", "local"], var.auth_mode)
     error_message = "auth_mode debe ser cognito o local."
   }
+}
+
+variable "dominio" {
+  description = "Dominio propio comprado en Route 53 (variable DOMINIO de GitHub); vacío = el link de CloudFront"
+  type        = string
+  default     = ""
 }
 
 variable "is_prod" {
@@ -151,6 +168,12 @@ variable "db_min_acu" {
   description = "Mínimo de Aurora. 0 = se pausa sola y tarda ~15 s en despertar"
   type        = number
   default     = 0
+}
+
+variable "db_max_acu" {
+  description = "Máximo de Aurora. Con 1 400 usuarios, 4 ACU llegó al 100 % de CPU (prueba de capacidad del 08/12)"
+  type        = number
+  default     = 4
 }
 
 variable "backup_retention_days" {
@@ -179,11 +202,6 @@ variable "alert_email" {
   sensitive   = true
 }
 
-variable "ffmpeg_layer_arn" {
-  type    = string
-  default = ""
-}
-
 data "aws_caller_identity" "me" {}
 
 locals {
@@ -203,6 +221,11 @@ module "web" {
   providers     = { aws = aws.web }
   prefix        = local.bucket_prefix
   force_destroy = !var.is_prod
+  grabaciones   = { domain = module.storage.bucket_domain, key_group_id = module.video.cloudfront_key_group_id }
+  # prod usa el dominio tal cual; los demás ambientes, un subdominio (dev.<dominio>)
+  zona_dns = var.dominio
+  dominio  = var.dominio == "" ? "" : (var.stage == "prod" ? var.dominio : "${var.stage}.${var.dominio}")
+  api      = { domain = replace(module.api.api_url, "https://", ""), secreto = random_password.origen.result }
 }
 
 module "messaging" {
@@ -212,10 +235,19 @@ module "messaging" {
 }
 
 module "storage" {
-  source        = "../../modules/storage"
-  providers     = { aws = aws.almacenamiento }
-  prefix        = local.bucket_prefix
-  force_destroy = !var.is_prod
+  source         = "../../modules/storage"
+  providers      = { aws = aws.almacenamiento }
+  prefix         = local.bucket_prefix
+  force_destroy  = !var.is_prod
+  cloudfront_arn = module.web.distribution_arn
+}
+
+module "video" {
+  source           = "../../modules/video"
+  providers        = { aws = aws.video }
+  prefix           = local.prefix
+  bucket_name      = module.storage.bucket_name
+  media_jobs_queue = { arn = module.messaging.queue_arns["media-jobs"], url = module.messaging.queue_urls["media-jobs"] }
 }
 
 resource "aws_s3_bucket_cors_configuration" "archivos" {
@@ -264,6 +296,7 @@ module "database" {
   subnet_ids          = module.network.private_subnet_ids
   with_reader         = var.db_with_reader
   min_acu             = var.db_min_acu
+  max_acu             = var.db_max_acu
   deletion_protection = var.is_prod
 }
 
@@ -271,7 +304,7 @@ module "backup" {
   source         = "../../modules/backup"
   providers      = { aws = aws.respaldos }
   prefix         = local.prefix
-  resource_arns  = [module.database.cluster_arn, module.notifications.table_arn]
+  resource_arns  = [module.database.cluster_arn, module.notifications.table_arn, module.social.table_arn]
   force_destroy  = !var.is_prod
   retention_days = var.backup_retention_days
 }
@@ -279,6 +312,13 @@ module "backup" {
 # Firma de los tokens del login de desarrollo (solo se usa con auth_mode = local).
 # Terraform la genera y la guarda en el estado: nunca está escrita en el repo.
 resource "random_password" "jwt" {
+  length  = 48
+  special = false
+}
+
+# Solo CloudFront envía este valor al origen de la API. Se mantiene en el estado de
+# Terraform y en la configuración de Lambda, ambos restringidos al rol de despliegue.
+resource "random_password" "origen" {
   length  = 48
   special = false
 }
@@ -344,49 +384,65 @@ resource "aws_iam_role_policy" "scheduler" {
 }
 
 module "api" {
-  source               = "../../modules/api"
-  providers            = { aws = aws.api }
-  prefix               = local.prefix
-  bundle_dir           = "${path.root}/../../../../backend/dist/lambda"
-  queue_arns           = module.messaging.queue_arns
-  event_bus_arn        = module.messaging.event_bus_arn
-  bucket_arn           = module.storage.bucket_arn
-  table_arn            = module.notifications.table_arn
-  db_cluster_arn       = module.database.cluster_arn
-  db_secret_arn        = module.database.secret_arn
-  scheduler_role_arn   = aws_iam_role.scheduler.arn
-  web_origins          = [module.web.url]
-  ffmpeg_layer_arn     = var.ffmpeg_layer_arn
+  source             = "../../modules/api"
+  providers          = { aws = aws.api }
+  prefix             = local.prefix
+  bundle_dir         = "${path.root}/../../../../backend/dist/lambda"
+  queue_arns         = module.messaging.queue_arns
+  event_bus_arn      = module.messaging.event_bus_arn
+  bucket_arn         = module.storage.bucket_arn
+  table_arn          = module.notifications.table_arn
+  db_cluster_arn     = module.database.cluster_arn
+  db_secret_arn      = module.database.secret_arn
+  scheduler_role_arn = aws_iam_role.scheduler.arn
+  # La web llama a /api bajo su mismo dominio; no requiere CORS.
+  web_origins          = []
+  stage                = var.stage
   jwt_issuer           = var.auth_mode == "cognito" ? "https://${aws_cognito_user_pool.this.endpoint}" : ""
   jwt_audience         = [aws_cognito_user_pool_client.web.id]
   social_table_arn     = module.social.table_arn
   vapid_parameter_arns = concat(aws_ssm_parameter.vapid_publica[*].arn, aws_ssm_parameter.vapid_privada[*].arn)
+  video = {
+    recording_configuration_arn = module.video.recording_configuration_arn
+    arn_canales                 = module.video.arn_canales
+    arn_claves                  = module.video.arn_claves
+    arn_salas                   = module.video.arn_salas
+    parameter_arns              = module.video.parameter_arns
+  }
   environment = {
-    STAGE                   = var.stage
-    AUTH_MODE               = var.auth_mode
-    COGNITO_ISSUER          = "https://${aws_cognito_user_pool.this.endpoint}"
-    COGNITO_CLIENT_ID       = aws_cognito_user_pool_client.web.id
-    JWT_SECRET              = random_password.jwt.result
-    DB_DRIVER               = "data-api"
-    DB_CLUSTER_ARN          = module.database.cluster_arn
-    DB_SECRET_ARN           = module.database.secret_arn
-    NOTE_WRITES_QUEUE_URL   = module.messaging.queue_urls["note-writes"]
-    DOMAIN_EVENTS_QUEUE_URL = module.messaging.queue_urls["domain-events"]
-    MEDIA_JOBS_QUEUE_URL    = module.messaging.queue_urls["media-jobs"]
-    EVENT_BUS_NAME          = module.messaging.event_bus_name
-    RECORDINGS_BUCKET       = module.storage.bucket_name
-    NOTIFICATIONS_TABLE     = module.notifications.table_name
-    SCHEDULER_MODE          = "eventbridge"
-    SCHEDULER_TARGET_ARN    = module.messaging.queue_arns["domain-events"]
-    SCHEDULER_ROLE_ARN      = aws_iam_role.scheduler.arn
-    MEDIA_PROVIDER          = "ivs"
-    REALTIME_MODE           = "websocket"
-    EMULATE_S3_LIFECYCLE    = "false"
-    WEB_ORIGIN              = module.web.url
-    SOCIAL_TABLE            = module.social.table_name
-    VAPID_PUBLIC_PARAM      = var.vapid_public_key == "" ? "" : aws_ssm_parameter.vapid_publica[0].name
-    VAPID_PRIVATE_PARAM     = var.vapid_private_key == "" ? "" : aws_ssm_parameter.vapid_privada[0].name
-    PUSH_SUBJECT            = module.web.url
+    STAGE                     = var.stage
+    AUTH_MODE                 = var.auth_mode
+    COGNITO_ISSUER            = "https://${aws_cognito_user_pool.this.endpoint}"
+    COGNITO_CLIENT_ID         = aws_cognito_user_pool_client.web.id
+    JWT_SECRET                = random_password.jwt.result
+    ORIGEN_SECRETO            = random_password.origen.result
+    DB_DRIVER                 = "data-api"
+    DB_CLUSTER_ARN            = module.database.cluster_arn
+    DB_SECRET_ARN             = module.database.secret_arn
+    NOTE_WRITES_QUEUE_URL     = module.messaging.queue_urls["note-writes"]
+    DOMAIN_EVENTS_QUEUE_URL   = module.messaging.queue_urls["domain-events"]
+    PUSH_DELIVERIES_QUEUE_URL = module.messaging.queue_urls["push-deliveries"]
+    MEDIA_JOBS_QUEUE_URL      = module.messaging.queue_urls["media-jobs"]
+    EVENT_BUS_NAME            = module.messaging.event_bus_name
+    RECORDINGS_BUCKET         = module.storage.bucket_name
+    NOTIFICATIONS_TABLE       = module.notifications.table_name
+    SCHEDULER_MODE            = "eventbridge"
+    SCHEDULER_TARGET_ARN      = module.messaging.queue_arns["domain-events"]
+    SCHEDULER_ROLE_ARN        = aws_iam_role.scheduler.arn
+    MEDIA_PROVIDER            = "ivs"
+    IVS_PREFIX                = local.prefix
+    IVS_TAGS                  = jsonencode(merge(local.etiquetas, { servicio = "video" }))
+    IVS_RECORDING_CONFIG      = module.video.recording_configuration_arn
+    IVS_PLAYBACK_KEY_PARAM    = module.video.llave_reproduccion_param
+    RECORDINGS_KEY_PARAM      = module.video.llave_grabaciones_param
+    RECORDINGS_KEY_PAIR_ID    = module.video.cloudfront_key_pair_id
+    REALTIME_MODE             = "websocket"
+    EMULATE_S3_LIFECYCLE      = "false"
+    WEB_ORIGIN                = module.web.url
+    SOCIAL_TABLE              = module.social.table_name
+    VAPID_PUBLIC_PARAM        = var.vapid_public_key == "" ? "" : aws_ssm_parameter.vapid_publica[0].name
+    VAPID_PRIVATE_PARAM       = var.vapid_private_key == "" ? "" : aws_ssm_parameter.vapid_privada[0].name
+    PUSH_SUBJECT              = module.web.url
 
   }
 }
@@ -399,6 +455,10 @@ module "monitoring" {
   dlq_names      = module.messaging.dlq_names
   function_names = module.api.function_names
   alert_email    = var.alert_email
+  # Dashboard
+  api_log_group   = module.api.log_group_name
+  distribution_id = module.web.distribution_id
+  table_names     = { social = module.social.table_name, avisos = module.notifications.table_name }
 }
 
 # ---------- Salidas que usa el pipeline ----------
@@ -408,6 +468,16 @@ output "api_url" {
 
 output "ws_url" {
   value = module.api.ws_url
+}
+
+output "dashboard_url" {
+  value = module.monitoring.dashboard_url
+}
+
+# La usa el pipeline para verificar el origen y los operadores autorizados para k6.
+output "origen_secreto" {
+  value     = random_password.origen.result
+  sensitive = true
 }
 
 output "web_url" {

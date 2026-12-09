@@ -52,6 +52,7 @@ export function loadConfig() {
     resources: {
       noteWritesQueueUrl: env('NOTE_WRITES_QUEUE_URL', 'http://localhost:5000/123456789012/streamnote-local-note-writes'),
       domainEventsQueueUrl: env('DOMAIN_EVENTS_QUEUE_URL', 'http://localhost:5000/123456789012/streamnote-local-domain-events'),
+      pushDeliveriesQueueUrl: env('PUSH_DELIVERIES_QUEUE_URL', 'http://localhost:5000/123456789012/streamnote-local-push-deliveries'),
       mediaJobsQueueUrl: env('MEDIA_JOBS_QUEUE_URL', 'http://localhost:5000/123456789012/streamnote-local-media-jobs'),
       eventBusName: env('EVENT_BUS_NAME', 'streamnote-local-bus'),
       recordingsBucket: env('RECORDINGS_BUCKET', 'streamnote-local-recordings'),
@@ -70,8 +71,17 @@ export function loadConfig() {
     },
 
     media: {
-      // 'mediamtx' en local; 'ivs' en AWS (adaptador pendiente: responde 501, ver README)
+      // 'mediamtx' en local; 'ivs' en AWS
       provider: env('MEDIA_PROVIDER', 'mediamtx') as 'mediamtx' | 'ivs',
+      ivs: {
+        prefix: process.env.IVS_PREFIX ?? '',
+        tags: JSON.parse(process.env.IVS_TAGS ?? '{}') as Record<string, string>,
+        recordingConfigArn: process.env.IVS_RECORDING_CONFIG ?? '',
+        playbackKeyParam: process.env.IVS_PLAYBACK_KEY_PARAM ?? '',
+        // Cookies firmadas de CloudFront para ver las grabaciones en HLS
+        recordingsKeyParam: process.env.RECORDINGS_KEY_PARAM ?? '',
+        recordingsKeyPairId: process.env.RECORDINGS_KEY_PAIR_ID ?? '',
+      },
       apiUrl: env('MEDIA_API_URL', 'http://localhost:9997'),
       publicWebrtcUrl: env('MEDIA_PUBLIC_WEBRTC_URL', 'http://localhost:8889'),
       publicHlsUrl: env('MEDIA_PUBLIC_HLS_URL', 'http://localhost:8888'),

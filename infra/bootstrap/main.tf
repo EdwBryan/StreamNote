@@ -116,7 +116,7 @@ resource "aws_iam_role" "github_deploy" {
 }
 
 # 4) Mínimo privilegio: solo lo que el stack de cada ambiente crea, acotado por ARN donde la API lo permite.
-#    Va en dos políticas porque una administrada admite como máximo 6144 caracteres.
+#    Va en varias políticas porque una administrada admite como máximo 6144 caracteres.
 data "aws_iam_policy_document" "deploy_app" {
   for_each = local.ambientes
   #checkov:skip=CKV_AWS_356:Crear un pool de Cognito, consultar su dominio, consultar un mapping de cola ya borrado y entregar logs de API Gateway no aceptan ARN; esas acciones van con "*".
@@ -393,7 +393,7 @@ data "aws_iam_policy_document" "deploy_datos" {
     condition {
       test     = "StringEquals"
       variable = "aws:ResourceTag/entorno"
-      values   = ["dev"]
+      values   = [each.key]
     }
   }
 
@@ -434,7 +434,7 @@ data "aws_iam_policy_document" "deploy_datos" {
     resources = ["arn:aws:dynamodb:${local.region}:${local.account}:table/${each.value.prefix}-*"]
   }
 
-  # --- S3 de la app (web y grabaciones: streamnote-dev-<cuenta>-*) ---
+  # --- S3 de la app (web y grabaciones: streamnote-<ambiente>-<cuenta>-*) ---
   statement {
     sid = "AppBuckets"
     actions = [
@@ -473,16 +473,93 @@ data "aws_iam_policy_document" "deploy_datos" {
     resources = ["arn:aws:cloudfront::${local.account}:origin-access-control/*"]
   }
   statement {
+    sid = "CloudFrontFunciones"
+    actions = [
+      "cloudfront:CreateFunction", "cloudfront:DescribeFunction", "cloudfront:GetFunction",
+      "cloudfront:UpdateFunction", "cloudfront:PublishFunction", "cloudfront:DeleteFunction",
+      "cloudfront:TagResource", "cloudfront:UntagResource", "cloudfront:ListTagsForResource", # etiquetas del proyecto
+    ]
+    resources = ["arn:aws:cloudfront::${local.account}:function/${each.value.prefix}-*"]
+  }
+  statement {
     sid       = "CloudFrontCabeceras"
     actions   = ["cloudfront:GetResponseHeadersPolicy"]
     resources = ["arn:aws:cloudfront::${local.account}:response-headers-policy/*"]
   }
 }
 
+# Video en vivo: Amazon IVS, el aviso de fin de grabación y las llaves de CloudFront.
+# Los ID de IVS son aleatorios: se acota a la cuenta y los nombres llevan el prefijo del ambiente.
+data "aws_iam_policy_document" "deploy_video" {
+  for_each = local.ambientes
+  #checkov:skip=CKV_AWS_356:Listar canales y salas de IVS y manejar llaves de CloudFront no aceptan ARN; esas acciones van con "*".
+
+  statement {
+    sid = "Ivs"
+    actions = [
+      "ivs:CreateRecordingConfiguration", "ivs:GetRecordingConfiguration", "ivs:DeleteRecordingConfiguration",
+      "ivs:ImportPlaybackKeyPair", "ivs:GetPlaybackKeyPair", "ivs:DeletePlaybackKeyPair",
+      "ivs:TagResource", "ivs:UntagResource", "ivs:ListTagsForResource",
+    ]
+    resources = [
+      "arn:aws:ivs:${local.region}:${local.account}:recording-configuration/*",
+      "arn:aws:ivs:${local.region}:${local.account}:playback-key/*",
+    ]
+  }
+  # IVS escribe en S3 con su rol vinculado, que se crea con la primera configuración de grabación
+  statement {
+    sid       = "IvsServiceLinkedRole"
+    actions   = ["iam:CreateServiceLinkedRole"]
+    resources = ["arn:aws:iam::${local.account}:role/aws-service-role/ivs.amazonaws.com/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:AWSServiceName"
+      values   = ["ivs.amazonaws.com"]
+    }
+  }
+  # Con estas credenciales IVS le da a su rol permiso de escribir en el bucket de grabaciones
+  statement {
+    sid       = "IvsPermisoBucket"
+    actions   = ["iam:PutRolePolicy", "iam:AttachRolePolicy", "iam:DeleteRolePolicy"]
+    resources = ["arn:aws:iam::${local.account}:role/aws-service-role/ivs.amazonaws.com/AWSServiceRoleForIVSRecordToS3*"]
+  }
+  # El destroy borra los canales y las salas que creó la Lambda (Terraform no los conoce)
+  statement {
+    sid       = "IvsListar"
+    actions   = ["ivs:ListChannels", "ivschat:ListRooms"]
+    resources = ["*"] # List no acepta ARN
+  }
+  statement {
+    sid     = "IvsBorrarCanales"
+    actions = ["ivs:DeleteChannel", "ivs:StopStream", "ivschat:DeleteRoom"]
+    resources = [
+      "arn:aws:ivs:${local.region}:${local.account}:channel/*",
+      "arn:aws:ivschat:${local.region}:${local.account}:room/*",
+    ]
+  }
+  statement {
+    sid = "ReglaGrabaciones"
+    actions = [
+      "events:PutRule", "events:DeleteRule", "events:DescribeRule",
+      "events:PutTargets", "events:RemoveTargets", "events:ListTargetsByRule",
+      "events:TagResource", "events:UntagResource", "events:ListTagsForResource",
+    ]
+    resources = ["arn:aws:events:${local.region}:${local.account}:rule/${each.value.prefix}-*"]
+  }
+  statement {
+    sid = "LlavesCloudFront"
+    actions = [
+      "cloudfront:CreatePublicKey", "cloudfront:GetPublicKey", "cloudfront:UpdatePublicKey", "cloudfront:DeletePublicKey",
+      "cloudfront:CreateKeyGroup", "cloudfront:GetKeyGroup", "cloudfront:UpdateKeyGroup", "cloudfront:DeleteKeyGroup",
+    ]
+    resources = ["*"] # las llaves y los grupos de CloudFront no aceptan ARN
+  }
+}
+
 # Lo que protege el stack: WAF, alarmas y respaldos
 data "aws_iam_policy_document" "deploy_proteccion" {
   for_each = local.ambientes
-  #checkov:skip=CKV_AWS_356:DescribeAlarms, backup-storage:MountCapsule, tag:GetResources y ssm:DescribeParameters no aceptan ARN.
+  #checkov:skip=CKV_AWS_356:DescribeAlarms, backup-storage:MountCapsule, tag:GetResources, ssm:DescribeParameters, las consultas guardadas de Logs, route53:ListHostedZones, GetChange y acm:RequestCertificate no aceptan ARN.
   statement {
     sid = "Waf"
     actions = [
@@ -503,6 +580,32 @@ data "aws_iam_policy_document" "deploy_proteccion" {
     sid       = "AlarmasLeer"
     actions   = ["cloudwatch:DescribeAlarms"]
     resources = ["*"]
+  }
+  statement {
+    sid       = "Dashboard"
+    actions   = ["cloudwatch:PutDashboard", "cloudwatch:GetDashboard", "cloudwatch:DeleteDashboards"]
+    resources = ["arn:aws:cloudwatch::${local.account}:dashboard/${each.value.prefix}"]
+  }
+  statement {
+    sid       = "ConsultasGuardadas"
+    actions   = ["logs:PutQueryDefinition", "logs:DescribeQueryDefinitions", "logs:DeleteQueryDefinition"]
+    resources = ["*"] # las consultas guardadas no tienen ARN
+  }
+  # Dominio propio: registros en la zona de Route 53 de la cuenta y el certificado de CloudFront
+  statement {
+    sid       = "Dominio"
+    actions   = ["route53:GetHostedZone", "route53:ListResourceRecordSets", "route53:ChangeResourceRecordSets", "route53:ListTagsForResource"]
+    resources = ["arn:aws:route53:::hostedzone/*"]
+  }
+  statement {
+    sid       = "DominioLeer"
+    actions   = ["route53:ListHostedZones", "route53:GetChange", "acm:RequestCertificate", "acm:ListCertificates"]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "Certificado"
+    actions   = ["acm:DescribeCertificate", "acm:DeleteCertificate", "acm:ListTagsForCertificate", "acm:AddTagsToCertificate", "acm:RemoveTagsFromCertificate"]
+    resources = ["arn:aws:acm:${local.region}:${local.account}:certificate/*"]
   }
   # Al final del destroy se listan los recursos con la etiqueta del proyecto (solo lectura)
   statement {
@@ -602,6 +705,7 @@ locals {
       "${a}-app"        = { ambiente = a, pieza = "app", json = data.aws_iam_policy_document.deploy_app[a].json }
       "${a}-datos"      = { ambiente = a, pieza = "datos", json = data.aws_iam_policy_document.deploy_datos[a].json }
       "${a}-proteccion" = { ambiente = a, pieza = "proteccion", json = data.aws_iam_policy_document.deploy_proteccion[a].json }
+      "${a}-video"      = { ambiente = a, pieza = "video", json = data.aws_iam_policy_document.deploy_video[a].json }
     }
   ]...)
 }
@@ -743,8 +847,75 @@ resource "aws_budgets_budget" "diario" {
   }
 }
 
+# 6) Detección de drift: rol de solo lectura, solo desde el environment drift (rama main)
+data "aws_iam_policy_document" "trust_drift" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:EdwBryan@268266098/StreamNote@1435819305:environment:drift"]
+    }
+  }
+}
+
+resource "aws_iam_role" "drift" {
+  name               = "lab09-github-actions-drift"
+  assume_role_policy = data.aws_iam_policy_document.trust_drift.json
+}
+
+resource "aws_iam_role_policy_attachment" "drift_lectura" {
+  role       = aws_iam_role.drift.name
+  policy_arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"
+}
+
+data "aws_iam_policy_document" "drift" {
+  statement {
+    sid       = "AvisarPorCorreo"
+    actions   = ["sns:Publish"]
+    resources = [for a in keys(local.ambientes) : "arn:aws:sns:${local.region}:${local.account}:streamnote-${a}-alertas"]
+  }
+  # ReadOnlyAccess también lee datos; el plan solo necesita la configuración
+  statement {
+    sid    = "SinDatosDeUsuarios"
+    effect = "Deny"
+    actions = [
+      "dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query", "dynamodb:Scan", "dynamodb:PartiQLSelect",
+      "sqs:ReceiveMessage", "logs:GetLogEvents", "logs:FilterLogEvents", "logs:StartQuery", "logs:StartLiveTail",
+      "cognito-idp:ListUsers", "cognito-idp:ListUsersInGroup", "cognito-idp:AdminGetUser",
+      "rds:DownloadDBLogFilePortion", "rds:DownloadCompleteDBLogFile",
+    ]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "SinArchivosDeUsuarios"
+    effect    = "Deny"
+    actions   = ["s3:GetObject", "s3:GetObjectVersion"]
+    resources = [for a in keys(local.ambientes) : "arn:aws:s3:::streamnote-${a}-*/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "drift" {
+  name   = "avisar-sin-datos"
+  role   = aws_iam_role.drift.id
+  policy = data.aws_iam_policy_document.drift.json
+}
+
 output "role_arns" {
   value = { for a, r in aws_iam_role.github_deploy : a => r.arn }
+}
+
+output "drift_role_arn" {
+  value = aws_iam_role.drift.arn
 }
 
 output "state_bucket" {

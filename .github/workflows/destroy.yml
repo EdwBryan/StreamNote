@@ -65,14 +65,27 @@ jobs:
         working-directory: infra/terraform/envs/aws
         env:
           TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
+          TF_VAR_dominio: ${{ vars.DOMINIO }}
         run: |
           terraform apply -input=false -auto-approve -var-file="${STAGE}.tfvars" -var="is_prod=false" \
             -target=module.database -target=module.web -target=module.storage -target=module.backup
+
+      # Los canales y las salas de IVS los crea la Lambda: Terraform no los conoce
+      - name: Borrar canales y salas de IVS
+        run: |
+          for arn in $(aws ivs list-channels --query "channels[?starts_with(name, 'streamnote-${STAGE}-')].arn" --output text); do
+            aws ivs stop-stream --channel-arn "$arn" 2>/dev/null || true
+            aws ivs delete-channel --arn "$arn"
+          done
+          for arn in $(aws ivschat list-rooms --query "rooms[?starts_with(name, 'streamnote-${STAGE}-')].arn" --output text); do
+            aws ivschat delete-room --identifier "$arn"
+          done
 
       - name: Terraform destroy
         working-directory: infra/terraform/envs/aws
         env:
           TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
+          TF_VAR_dominio: ${{ vars.DOMINIO }}
         run: terraform destroy -input=false -auto-approve -var-file="${STAGE}.tfvars" -var="is_prod=false"
 
       # Que el destroy avise si dejó algo cobrando

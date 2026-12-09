@@ -8,6 +8,7 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
@@ -105,6 +106,30 @@ export class Storage {
     await this.s3.send(
       new PutObjectTaggingCommand({ Bucket: this.bucket, Key: key, Tagging: { TagSet: Object.entries(tags).map(([Key, Value]) => ({ Key, Value })) } }),
     );
+  }
+
+  /** Todos los archivos bajo un prefijo (una grabación de IVS son cientos de segmentos). */
+  async keysUnder(prefix: string) {
+    const keys: { key: string; size: number }[] = [];
+    let token: string | undefined;
+    do {
+      const page = await this.s3.send(new ListObjectsV2Command({ Bucket: this.bucket, Prefix: `${prefix}/`, ContinuationToken: token }));
+      for (const o of page.Contents ?? []) keys.push({ key: o.Key!, size: o.Size ?? 0 });
+      token = page.NextContinuationToken;
+    } while (token);
+    return keys;
+  }
+
+  /** La regla de ciclo de vida actúa por etiqueta, así que cada archivo de la grabación la lleva. */
+  async setTagsUnder(prefix: string, tags: Record<string, string>) {
+    const keys = await this.keysUnder(prefix);
+    for (let i = 0; i < keys.length; i += 25) await Promise.all(keys.slice(i, i + 25).map((k) => this.setTags(k.key, tags)));
+    return keys;
+  }
+
+  async getJson<T>(key: string): Promise<T> {
+    const res = await this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+    return JSON.parse(await res.Body!.transformToString()) as T;
   }
 
   async exists(key: string) {

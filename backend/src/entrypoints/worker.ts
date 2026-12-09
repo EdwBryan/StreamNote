@@ -64,6 +64,10 @@ void consume('domain-events', resources.domainEventsQueueUrl, async (evt: { 'det
   await handleDomainEvent(deps, evt['detail-type'], evt.detail);
 }, deps);
 
+void consume('push-deliveries', resources.pushDeliveriesQueueUrl, async (job) => {
+  await deps.push.deliver(job);
+}, deps);
+
 void consume('media-jobs', resources.mediaJobsQueueUrl, async (job: { kind: string; streamId: string }) => {
   if (job.kind === 'process-recording') {
     log(`[media-jobs] procesando grabación de ${job.streamId}`);

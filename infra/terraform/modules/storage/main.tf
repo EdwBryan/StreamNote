@@ -12,6 +12,12 @@ variable "provisional_days" {
   default = 3
 }
 
+variable "cloudfront_arn" {
+  description = "Distribución que entrega las grabaciones de IVS (origen 2); vacío en local"
+  type        = string
+  default     = ""
+}
+
 variable "force_destroy" {
   description = "true solo en local: permite borrar el bucket con objetos dentro"
   type        = bool
@@ -104,6 +110,25 @@ resource "aws_s3_bucket_lifecycle_configuration" "recordings" {
 
 # Nadie entra sin HTTPS (Security Hub S3.5): ni la API, ni las URLs firmadas, ni una persona con la consola
 data "aws_iam_policy_document" "recordings" {
+  # CloudFront solo lee lo que graba IVS, y solo esa distribución
+  dynamic "statement" {
+    for_each = var.cloudfront_arn == "" ? [] : [var.cloudfront_arn]
+    content {
+      sid       = "CloudFrontLeeGrabaciones"
+      actions   = ["s3:GetObject"]
+      resources = ["${aws_s3_bucket.recordings.arn}/ivs/*"]
+      principals {
+        type        = "Service"
+        identifiers = ["cloudfront.amazonaws.com"]
+      }
+      condition {
+        test     = "StringEquals"
+        variable = "AWS:SourceArn"
+        values   = [statement.value]
+      }
+    }
+  }
+
   statement {
     sid       = "SoloHttps"
     effect    = "Deny"
@@ -132,4 +157,8 @@ output "bucket_name" {
 
 output "bucket_arn" {
   value = aws_s3_bucket.recordings.arn
+}
+
+output "bucket_domain" {
+  value = aws_s3_bucket.recordings.bucket_regional_domain_name
 }

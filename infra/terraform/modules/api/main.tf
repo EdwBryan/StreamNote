@@ -70,10 +70,19 @@ variable "vapid_parameter_arns" {
   default     = []
 }
 
-variable "ffmpeg_layer_arn" {
-  description = "Capa de Lambda con ffmpeg/ffprobe en /opt/bin, para media-jobs"
-  type        = string
-  default     = ""
+variable "stage" {
+  type = string
+}
+
+variable "video" {
+  description = "Amazon IVS: grabación, ARN de canales, claves y salas, y llaves de firma en Parameter Store"
+  type = object({
+    recording_configuration_arn = string
+    arn_canales                 = string
+    arn_claves                  = string
+    arn_salas                   = string
+    parameter_arns              = list(string)
+  })
 }
 
 data "archive_file" "bundle" {
@@ -108,6 +117,9 @@ locals {
     cola_eventos = [
       { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"], Resource = var.queue_arns["domain-events"] },
     ]
+    cola_push = [
+      { Effect = "Allow", Action = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"], Resource = var.queue_arns["push-deliveries"] },
+    ]
     cola_media = [
       { Effect = "Allow", Action = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"], Resource = var.queue_arns["media-jobs"] },
     ]
@@ -133,6 +145,15 @@ locals {
     archivos = [
       { Effect = "Allow", Action = ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"], Resource = "${var.bucket_arn}/notas/*" },
     ]
+    # Un canal y una sala de chat por anfitrión, etiquetados con su ambiente
+    video = [
+      { Effect = "Allow", Action = ["ivs:CreateChannel", "ivs:TagResource"], Resource = [var.video.arn_canales, var.video.arn_claves, var.video.recording_configuration_arn] },
+      { Effect = "Allow", Action = ["ivs:GetChannel", "ivs:GetStream"], Resource = var.video.arn_canales },
+      { Effect = "Allow", Action = ["ivs:ListStreamKeys", "ivs:GetStreamKey"], Resource = var.video.arn_claves },
+      { Effect = "Allow", Action = ["ivschat:CreateRoom", "ivschat:TagResource", "ivschat:CreateChatToken", "ivschat:SendEvent"], Resource = var.video.arn_salas },
+      { Effect = "Allow", Action = "ssm:GetParameter", Resource = var.video.parameter_arns },
+      { Effect = "Allow", Action = "s3:ListBucket", Resource = var.bucket_arn, Condition = { StringLike = { "s3:prefix" = "ivs/*" } } },
+    ]
   }
 
   functions = {
@@ -140,8 +161,8 @@ locals {
     comunidades    = { timeout = 15, memory = 512, permisos = ["db", "eventos"] }
     notas          = { timeout = 30, memory = 512, permisos = ["db", "eventos", "cola_notas", "social", "websocket", "archivos"] }
     tareas         = { timeout = 15, memory = 512, permisos = ["db", "recordatorios"] }
-    notificaciones = { timeout = 20, memory = 512, permisos = ["db", "eventos", "cola_eventos", "recordatorios", "notificaciones", "social", "vapid", "websocket"] }
-    streaming      = { timeout = 300, memory = 2048, permisos = ["db", "eventos", "cola_media", "recordatorios", "grabaciones"] }
+    notificaciones = { timeout = 20, memory = 512, permisos = ["db", "eventos", "cola_eventos", "cola_push", "recordatorios", "notificaciones", "social", "vapid", "websocket"] }
+    streaming      = { timeout = 300, memory = 512, permisos = ["db", "eventos", "cola_media", "recordatorios", "grabaciones", "video"] }
   }
 
   # Tope de ejecuciones a la vez de cada Lambda (de las 1 000 de la cuenta). Es un freno de gasto:
@@ -153,14 +174,15 @@ locals {
     notas          = 100 # la más usada: abrir, guardar y compartir apuntes
     tareas         = 50
     notificaciones = 50
-    streaming      = 10 # cada una usa 2 GB y hasta 5 minutos con ffmpeg
+    streaming      = 10 # registrar una grabación etiqueta cientos de archivos de S3
   }
 
   # Qué cola lee cada dominio
   colas = {
-    note-writes   = "notas"
-    domain-events = "notificaciones"
-    media-jobs    = "streaming"
+    note-writes     = "notas"
+    domain-events   = "notificaciones"
+    push-deliveries = "notificaciones"
+    media-jobs      = "streaming"
   }
 
   # Qué Lambda atiende cada ruta de la API. API Gateway elige la ruta más específica.
@@ -235,7 +257,6 @@ resource "aws_lambda_function" "this" {
   memory_size      = each.value.memory
   filename         = data.archive_file.bundle.output_path
   source_code_hash = data.archive_file.bundle.output_base64sha256
-  layers           = each.key == "streaming" && var.ffmpeg_layer_arn != "" ? [var.ffmpeg_layer_arn] : []
   depends_on       = [aws_cloudwatch_log_group.lambda] # el grupo existe antes de que la Lambda escriba
 
   environment {
@@ -264,10 +285,13 @@ resource "aws_lambda_event_source_mapping" "queues" {
 resource "aws_apigatewayv2_api" "http" {
   name          = "${var.prefix}-api"
   protocol_type = "HTTP"
-  cors_configuration {
-    allow_origins = var.web_origins
-    allow_methods = ["GET", "POST", "PUT", "PATCH", "DELETE"]
-    allow_headers = ["authorization", "content-type"]
+  dynamic "cors_configuration" {
+    for_each = length(var.web_origins) > 0 ? [1] : []
+    content {
+      allow_origins = var.web_origins
+      allow_methods = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+      allow_headers = ["authorization", "content-type"]
+    }
   }
 }
 
@@ -330,14 +354,13 @@ resource "aws_apigatewayv2_stage" "default" {
   auto_deploy = true
   access_log_settings {
     destination_arn = aws_cloudwatch_log_group.api.arn
-    format = jsonencode({
-      requestId = "$context.requestId", ip = "$context.identity.sourceIp", metodo = "$context.httpMethod",
-      ruta      = "$context.routeKey", estado = "$context.status", ms = "$context.responseLatency",
-    })
+    # estado y ms sin comillas: Logs Insights los toma como números (percentiles en el dashboard)
+    format = "{\"requestId\":\"$context.requestId\",\"ip\":\"$context.identity.sourceIp\",\"metodo\":\"$context.httpMethod\",\"ruta\":\"$context.routeKey\",\"estado\":$context.status,\"ms\":$context.responseLatency}"
   }
   default_route_settings {
-    throttling_burst_limit = 200
-    throttling_rate_limit  = 100
+    # RNF-09: 1 400 usuarios leyendo cada 5 a 15 s son ~280 solicitudes/s en el pico
+    throttling_burst_limit = 1000
+    throttling_rate_limit  = 500
   }
 }
 
@@ -407,4 +430,8 @@ output "function_names" {
 
 output "ws_url" {
   value = aws_apigatewayv2_stage.ws.invoke_url
+}
+
+output "log_group_name" {
+  value = aws_cloudwatch_log_group.api.name
 }
