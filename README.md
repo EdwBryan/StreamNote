@@ -112,18 +112,68 @@ npm --prefix web run dev
 
 Todo se despliega desde GitHub Actions; nadie aplica Terraform a mano salvo el bootstrap.
 
-1. **Bootstrap (una vez, y cuando cambian permisos):** `infra/bootstrap` crea el bucket del estado, el proveedor OIDC de GitHub y un rol por ambiente con permisos mínimos.
+1. **Bootstrap (una vez, y cuando cambian permisos):** `infra/bootstrap` crea el bucket del estado, el proveedor OIDC de GitHub y un rol por ambiente con permisos mínimos. Lo aplica una persona con permisos de administrador.
 2. **PR a `development`:** el workflow `plan` corre los tests, Checkov, el plan de Terraform, las reglas de OPA (`policies/`) e Infracost.
-3. **Merge:** `deploy` aplica Terraform, corre las migraciones por la Data API y sube la web. A `development` va a **dev** y a `main` va a **prod**, siempre con la aprobación de un integrante (environments de GitHub).
+3. **Merge:** `deploy` aplica Terraform, corre las migraciones por la Data API y sube la web. A `development` va a **dev** y a `main` va a **prod**, siempre con la aprobación de un integrante (environments de GitHub). `qa` es el paso de revisión entre los dos.
 4. **Drift:** cada mañana `drift` compara AWS con el código de cada ambiente con un rol de solo lectura y avisa por correo si algo cambió.
 5. **Destroy:** `destroy` (a mano, escribiendo «destruir») borra un ambiente para que no cobre.
 
-## Monitoreo
+### Variables y secretos
 
-El dashboard de CloudWatch de cada ambiente (salida `dashboard_url`) muestra el uso de endpoints, métodos, códigos de estado, IPs y latencia por ruta a partir de los logs de acceso de la API, y las métricas de Lambda, Aurora, DynamoDB, CloudFront, WAF e IVS. Las mismas consultas quedan guardadas en Logs Insights. Las alarmas avisan por correo (SNS).
+No hay llaves de AWS guardadas en ningún lado: GitHub entra con OIDC y asume el rol de cada ambiente. Lo único que hay que cargar es esto.
 
-Prueba de carga con [k6](https://k6.io), contra dev y con el token de tu sesión:
+**Bootstrap** (en tu terminal, antes de `terraform plan` en `infra/bootstrap`):
+
+| Variable | Para qué | Ejemplo |
+|---|---|---|
+| `TF_VAR_correos_alertas` | Correos que reciben las alertas de presupuesto | `'["equipo@ejemplo.com","otro@ejemplo.com"]'` |
+
+**GitHub, secretos de cada environment** (`dev`, `prod` y `drift`):
+
+| Secreto | Para qué | Ejemplo |
+|---|---|---|
+| `AWS_ROLE_ARN` | Rol que asume el workflow (salida `role_arns` del bootstrap; `drift` usa `drift_role_arn`) | `arn:aws:iam::123456789012:role/lab09-github-actions-dev` |
+| `TF_STATE_BUCKET` | Bucket del estado de Terraform (salida `state_bucket`) | `streamnote-tfstate-123456789012` |
+| `ALERT_EMAIL` | Correo que recibe las alarmas de CloudWatch | `equipo@ejemplo.com` |
+
+**GitHub, secretos del repositorio:**
+
+| Secreto | Para qué | Cómo se obtiene |
+|---|---|---|
+| `VAPID_PUBLIC_KEY` y `VAPID_PRIVATE_KEY` | Firmar los avisos Web Push | `npx web-push generate-vapid-keys` |
+| `INFRACOST_CLI_AUTHENTICATION_TOKEN` | Estimar el costo en cada PR | `infracost auth login` y luego `infracost configure get api_key` |
+
+**GitHub, variables del repositorio:**
+
+| Variable | Para qué | Ejemplo |
+|---|---|---|
+| `AWS_REGION` | Región de todo el proyecto | `us-east-1` |
+| `DOMINIO` | Opcional: dominio propio comprado en Route 53. Vacío = el link de CloudFront | `streamnote.click` |
+
+Se cargan sin que el valor quede en el historial de la terminal:
 
 ```bash
-API_URL=<salida api_url> TOKEN=<token> k6 run e2e/carga.js
+gh secret set AWS_ROLE_ARN --env dev        # pide el valor
+gh secret set VAPID_PRIVATE_KEY             # del repositorio
+gh variable set AWS_REGION --body us-east-1
+```
+
+En local no hace falta nada de esto: `docker compose` trae valores para todo. Si quieres cambiar alguno, copia `.env.example` como `.env`.
+
+## Monitoreo
+
+El dashboard de CloudWatch de cada ambiente (salida `dashboard_url`) muestra el uso de endpoints, métodos, códigos de estado, IPs y latencia por ruta a partir de los logs de acceso de la API, la disponibilidad medida, la espera de las colas, el tiempo hasta que una grabación está lista y las métricas de Lambda, Aurora, DynamoDB, CloudFront, WAF e IVS. Las mismas consultas quedan guardadas en Logs Insights. Las alarmas avisan por correo (SNS).
+
+Pruebas de carga con [k6](https://k6.io), siempre contra dev:
+
+| Script | Qué mide |
+|---|---|
+| `e2e/carga.js` | Lecturas de la web, 30 usuarios (RNF-12) |
+| `e2e/carga-escritura.js` | Crear y guardar notas y recordatorios, p95 < 2 s por ruta (RNF-03) |
+| `e2e/capacidad.js` | 1 400 usuarios a la vez durante 8 minutos (RNF-09) |
+
+Necesitan la URL de la API (salida `api_url`) y el token de tu sesión en la web (en la consola del navegador: `copy(JSON.parse(localStorage['streamnote.session']).token)`). En una sola línea, para que el token no quede guardado:
+
+```bash
+read -rsp "Token: " TOKEN && export TOKEN && docker run --rm -i -e API_URL=<api_url> -e TOKEN grafana/k6:0.54.0 run - < e2e/carga.js
 ```
