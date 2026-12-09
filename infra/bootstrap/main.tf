@@ -477,6 +477,7 @@ data "aws_iam_policy_document" "deploy_datos" {
     actions = [
       "cloudfront:CreateFunction", "cloudfront:DescribeFunction", "cloudfront:GetFunction",
       "cloudfront:UpdateFunction", "cloudfront:PublishFunction", "cloudfront:DeleteFunction",
+      "cloudfront:TagResource", "cloudfront:UntagResource", "cloudfront:ListTagsForResource", # etiquetas del proyecto
     ]
     resources = ["arn:aws:cloudfront::${local.account}:function/${each.value.prefix}-*"]
   }
