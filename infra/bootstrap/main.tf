@@ -309,9 +309,12 @@ data "aws_iam_policy_document" "deploy_datos" {
       "rds:CreateDBSubnetGroup", "rds:ModifyDBSubnetGroup", "rds:DeleteDBSubnetGroup", "rds:DescribeDBSubnetGroups",
       "rds:AddTagsToResource", "rds:RemoveTagsFromResource", "rds:ListTagsForResource",
       "rds:EnableHttpEndpoint", "rds:DisableHttpEndpoint",
+      # aviso de cambio de zona de Aurora (RNF-04)
+      "rds:CreateEventSubscription", "rds:ModifyEventSubscription", "rds:DeleteEventSubscription", "rds:DescribeEventSubscriptions",
     ]
     resources = [
       "arn:aws:rds:${local.region}:${local.account}:cluster:${each.value.prefix}-db",
+      "arn:aws:rds:${local.region}:${local.account}:es:${each.value.prefix}-failover",
       "arn:aws:rds:${local.region}:${local.account}:db:${each.value.prefix}-db-*",
       "arn:aws:rds:${local.region}:${local.account}:subgrp:${each.value.prefix}-db",
       # grupos de parámetros y opciones por defecto que RDS asocia al crear

@@ -55,8 +55,8 @@ deny contains msg if {
 igv := 1.18
 
 limite_mensual := {
-	"dev": 15, # el presupuesto de 10 avisa antes; esto frena errores grandes
-	"qa": 15,
+	"dev": 20, # ~16 con las alarmas de todos los RNF; frena errores grandes
+	"qa": 20,
 	"prod": 400, # la estimación de uso-prod da ~340 con IGV
 }
 
