@@ -452,6 +452,7 @@ module "monitoring" {
   providers      = { aws = aws.monitoreo }
   prefix         = local.prefix
   api_id         = module.api.api_id
+  ws_api_id      = module.api.ws_api_id
   dlq_names      = module.messaging.dlq_names
   function_names = module.api.function_names
   alert_email    = var.alert_email

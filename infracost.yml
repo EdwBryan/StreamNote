@@ -17,7 +17,7 @@ projects:
     terraform:
       var_files:
         - qa.tfvars
-    usage_file: infra/infracost/uso-dev.yml # qa se usa como dev: solo el equipo probando
+    usage_file: infra/infracost/uso-dev.yml # qa tiene la forma de prod, pero solo lo usa el equipo para probar
 
   - path: infra/terraform/envs/aws
     name: infra-terraform-envs-aws-prod
