@@ -428,6 +428,10 @@ output "function_names" {
   value = { for k, f in aws_lambda_function.this : k => f.function_name }
 }
 
+output "ws_api_id" {
+  value = aws_apigatewayv2_api.ws.id
+}
+
 output "ws_url" {
   value = aws_apigatewayv2_stage.ws.invoke_url
 }
