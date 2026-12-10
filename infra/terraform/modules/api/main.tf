@@ -164,7 +164,7 @@ locals {
 
   # Tope de ejecuciones a la vez de cada Lambda (de las 1 000 de la cuenta). Es un freno de gasto:
   # si una entra en un bucle, no se come la cuenta entera, y la alarma de throttles avisa.
-  # Dos ambientes (dev y prod) reservan 620; AWS exige dejar al menos 100 sin reservar.
+  # dev y prod reservan 310 cada uno y qa la mitad: 775 de los 900 que AWS deja reservar.
   topes = {
     identidad      = 50
     comunidades    = 50
@@ -263,7 +263,7 @@ resource "aws_lambda_function" "this" {
     )
   }
 
-  reserved_concurrent_executions = local.topes[each.key] # ver local.topes
+  reserved_concurrent_executions = var.stage == "qa" ? ceil(local.topes[each.key] / 2) : local.topes[each.key] # ver local.topes
 }
 
 resource "aws_lambda_event_source_mapping" "queues" {
