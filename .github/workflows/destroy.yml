@@ -8,7 +8,7 @@ on:
       ambiente:
         description: "Ambiente que se borra"
         type: choice
-        options: [dev, prod]
+        options: [dev, qa, prod]
         default: dev
       confirmar:
         description: 'Escribe "destruir" para borrar todo el ambiente'

@@ -27,7 +27,7 @@ locals {
   # GitHub firma el "sub" con los IDs de la cuenta y del repo (formato inmutable):
   # aunque alguien cree otro repo con el mismo nombre, sus IDs no coinciden.
   ambientes = {
-    for a in ["dev", "prod"] : a => {
+    for a in ["dev", "qa", "prod"] : a => {
       prefix     = "streamnote-${a}"
       state_key  = "lab09/${a}/terraform.tfstate"
       github_sub = "repo:EdwBryan@268266098/StreamNote@1435819305:environment:${a}"

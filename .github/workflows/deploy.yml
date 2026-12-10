@@ -1,12 +1,12 @@
-# Despliegue continuo: development → dev y main → prod, los dos con aprobación.
-# qa no despliega. Prod solo se levanta para la expo; destroy.yml lo borra.
+# Despliegue continuo: development → dev, qa → qa y main → prod. Dev y qa se despliegan solos;
+# prod espera la aprobación del environment. destroy.yml puede borrar cualquiera.
 name: deploy
 
 on:
   # Para volver a levantar un ambiente después de un destroy, sin un commit nuevo
   workflow_dispatch:
   push:
-    branches: [development, main]
+    branches: [development, qa, main]
     # Solo documentación o el bootstrap (que Bryan aplica a mano): no hay nada que desplegar
     paths-ignore:
       - "**.md"
@@ -22,11 +22,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45   # creando dev desde cero tarda ~8 min
     env:
-      STAGE: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
-    # El environment solo acepta su rama: dev ← development, prod ← main
-    environment: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+      STAGE: ${{ github.ref_name == 'main' && 'prod' || github.ref_name == 'qa' && 'qa' || 'dev' }}
+    # El environment solo acepta su rama: dev ← development, qa ← qa, prod ← main
+    environment: ${{ github.ref_name == 'main' && 'prod' || github.ref_name == 'qa' && 'qa' || 'dev' }}
     concurrency:
-      group: deploy-${{ github.ref_name == 'main' && 'prod' || 'dev' }}   # nunca dos despliegues a la vez
+      group: deploy-${{ github.ref_name == 'main' && 'prod' || github.ref_name == 'qa' && 'qa' || 'dev' }}   # nunca dos despliegues a la vez
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
