@@ -78,6 +78,13 @@ def cola(conf):
     return ventana is None or esperados * numero(valor(conf, "visibility_timeout_seconds")) <= ventana
 
 
+def corte(conf):
+    if not str(valor(conf, "alarm_name")).endswith("-api-corte"):
+        return None
+    periodos = [numero(valor(q, "metric", "period")) for q in conf.get("metric_query", []) if valor(q, "metric")]
+    return bool(periodos) and (numero(valor(conf, "evaluation_periods")) or 99) * max(periodos) <= 900
+
+
 reglas = [
     Regla("RNF-01", "alarma si la disponibilidad horaria baja de 99.5 %", ["aws_cloudwatch_metric_alarm"],
           alarma("-api-disponibilidad", lambda t: t is not None and t >= 99.5)),
@@ -114,6 +121,7 @@ reglas = [
           lambda c: (numero(valor(c, "recording_reconnect_window_seconds")) or 0) >= 60),
     Regla("RNF-18", "alarma si una escritura espera más de 5 minutos", ["aws_cloudwatch_metric_alarm"],
           alarma("-note-writes-atrasadas", lambda t: t is not None and t <= 300)),
+    Regla("RNF-01", "alarma si la API está caída 15 minutos seguidos", ["aws_cloudwatch_metric_alarm"], corte),
 ]
 
 respaldo = ReglaModulo("RNF-02", "cada copia diaria se guarda 2 años en producción", "modules/backup",
