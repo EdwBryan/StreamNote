@@ -472,12 +472,28 @@ resource "aws_db_event_subscription" "failover" {
   source_type      = "db-cluster"
   source_ids       = [element(split(":", var.db_cluster_arn), 6)]
   event_categories = ["failover", "failure"]
+  depends_on       = [aws_sns_topic_policy.alertas]
 }
 
 # RDS solo puede publicar en el tema si la política lo permite
 data "aws_caller_identity" "this" {}
 
 data "aws_iam_policy_document" "alertas" {
+  # La regla por defecto de SNS (publica cualquiera de esta cuenta): RDS la exige al crear el aviso de failover
+  statement {
+    sid       = "MismaCuenta"
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.alertas.arn]
+    principals {
+      type        = "AWS"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "AWS:SourceOwner"
+      values   = [data.aws_caller_identity.this.account_id]
+    }
+  }
   statement {
     sid       = "Cuenta"
     actions   = ["sns:Publish", "sns:Subscribe", "sns:GetTopicAttributes", "sns:SetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:DeleteTopic"]
