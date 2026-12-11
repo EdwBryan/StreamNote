@@ -177,6 +177,8 @@ locals {
     streaming      = 10 # registrar una grabación etiqueta cientos de archivos de S3
   }
 
+  reservadas = { for k, t in local.topes : k => var.stage == "qa" ? ceil(t / 2) : t }
+
   # Qué cola lee cada dominio
   colas = {
     note-writes     = "notas"
@@ -267,7 +269,7 @@ resource "aws_lambda_function" "this" {
     )
   }
 
-  reserved_concurrent_executions = var.stage == "qa" ? ceil(local.topes[each.key] / 2) : local.topes[each.key] # ver local.topes
+  reserved_concurrent_executions = local.reservadas[each.key] # ver local.topes
 }
 
 resource "aws_lambda_event_source_mapping" "queues" {
@@ -278,7 +280,8 @@ resource "aws_lambda_event_source_mapping" "queues" {
   function_response_types = ["ReportBatchItemFailures"]
 
   scaling_config {
-    maximum_concurrency = each.key == "note-writes" ? 5 : 10 # note-writes: máximo 5 para no saturar Aurora (RNF-18)
+    # note-writes: máximo 5 para no saturar Aurora (RNF-18); nunca más que lo reservado por la función
+    maximum_concurrency = min(each.key == "note-writes" ? 5 : 10, local.reservadas[local.colas[each.key]])
   }
 }
 
