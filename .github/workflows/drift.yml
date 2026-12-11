@@ -22,6 +22,8 @@ jobs:
         include:
           - stage: dev
             ref: development
+          - stage: qa
+            ref: qa
           - stage: prod
             ref: main
     env:

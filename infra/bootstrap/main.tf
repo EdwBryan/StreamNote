@@ -27,7 +27,7 @@ locals {
   # GitHub firma el "sub" con los IDs de la cuenta y del repo (formato inmutable):
   # aunque alguien cree otro repo con el mismo nombre, sus IDs no coinciden.
   ambientes = {
-    for a in ["dev", "prod"] : a => {
+    for a in ["dev", "qa", "prod"] : a => {
       prefix     = "streamnote-${a}"
       state_key  = "lab09/${a}/terraform.tfstate"
       github_sub = "repo:EdwBryan@268266098/StreamNote@1435819305:environment:${a}"
@@ -309,9 +309,12 @@ data "aws_iam_policy_document" "deploy_datos" {
       "rds:CreateDBSubnetGroup", "rds:ModifyDBSubnetGroup", "rds:DeleteDBSubnetGroup", "rds:DescribeDBSubnetGroups",
       "rds:AddTagsToResource", "rds:RemoveTagsFromResource", "rds:ListTagsForResource",
       "rds:EnableHttpEndpoint", "rds:DisableHttpEndpoint",
+      # aviso de cambio de zona de Aurora (RNF-04)
+      "rds:CreateEventSubscription", "rds:ModifyEventSubscription", "rds:DeleteEventSubscription", "rds:DescribeEventSubscriptions",
     ]
     resources = [
       "arn:aws:rds:${local.region}:${local.account}:cluster:${each.value.prefix}-db",
+      "arn:aws:rds:${local.region}:${local.account}:es:${each.value.prefix}-failover",
       "arn:aws:rds:${local.region}:${local.account}:db:${each.value.prefix}-db-*",
       "arn:aws:rds:${local.region}:${local.account}:subgrp:${each.value.prefix}-db",
       # grupos de parámetros y opciones por defecto que RDS asocia al crear

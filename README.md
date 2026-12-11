@@ -115,8 +115,8 @@ npm --prefix web run dev
 Todo se despliega desde GitHub Actions; nadie aplica Terraform a mano salvo el bootstrap.
 
 1. Bootstrap (una vez, y cuando cambian permisos): `infra/bootstrap` crea el bucket del estado, el proveedor OIDC de GitHub y un rol por ambiente con permisos mínimos. Lo aplica una persona con permisos de administrador.
-2. PR a `development`: el workflow `plan` corre los tests, Checkov, el plan de Terraform, las reglas de OPA (`policies/`) e Infracost.
-3. Merge: `deploy` aplica Terraform, corre las migraciones por la Data API y sube la web. A `development` va a dev y a `main` va a prod, siempre con la aprobación de un integrante (environments de GitHub). `qa` es el paso de revisión entre los dos.
+2. PR a `development`: el workflow `plan` corre los tests, Checkov y una regla por cada RNF que se fija en el código (`policies/checkov/rnf.py`); si alguna falla, el PR no se puede aceptar. Infracost comenta el costo.
+3. Merge: `deploy` aplica Terraform después de las reglas de OPA (`policies/streamnote.rego`), corre las migraciones por la Data API y sube la web. A `development` va a dev y a `qa` va a qa sin intervención; a `main` va a prod después de la aprobación de un integrante (environment prod).
 4. Drift: cada mañana `drift` compara AWS con el código de cada ambiente con un rol de solo lectura y avisa por correo si algo cambió.
 5. Destroy: `destroy` (a mano, escribiendo "destruir") borra un ambiente para que no cobre.
 
@@ -173,6 +173,7 @@ Pruebas de carga con [k6](https://k6.io), siempre contra dev:
 | `e2e/carga.js` | Lecturas de la web, 30 usuarios (RNF-12) |
 | `e2e/carga-escritura.js` | Crear y guardar notas y recordatorios, p95 < 2 s por ruta (RNF-03) |
 | `e2e/capacidad.js` | 1 400 usuarios a la vez durante 8 minutos (RNF-09) |
+| `e2e/capacidad-escritura.js` | 1 400 usuarios creando y guardando notas, p95 < 2 s (RNF-03 y RNF-09) |
 
 Las pruebas administrativas llaman directo a API Gateway: necesitan la salida `api_url`, el token de la sesión web y el secreto de origen. La web normal usa `/api` detrás de CloudFront y no conoce ese secreto.
 

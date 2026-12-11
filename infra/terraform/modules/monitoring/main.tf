@@ -9,6 +9,15 @@ variable "api_id" {
   type = string
 }
 
+variable "ws_api_id" {
+  type = string
+}
+
+variable "db_cluster_arn" {
+  description = "Aurora: el aviso de failover se crea después del cluster"
+  type        = string
+}
+
 variable "dlq_names" {
   description = "Nombre de cada DLQ, por cola"
   type        = map(string)
@@ -40,7 +49,7 @@ resource "aws_sns_topic_subscription" "correo" {
 
 resource "aws_cloudwatch_metric_alarm" "errores_api" {
   alarm_name          = "${var.prefix}-api-errores"
-  alarm_description   = "Más del 2 % de las solicitudes a la API devolvieron 5xx en 5 minutos"
+  alarm_description   = "Más del 2 % de las solicitudes a la API devolvieron 5xx en 5 minutos (RNF-12)"
   comparison_operator = "GreaterThanThreshold"
   threshold           = 2
   evaluation_periods  = 1
@@ -82,7 +91,7 @@ resource "aws_cloudwatch_metric_alarm" "errores_api" {
 resource "aws_cloudwatch_metric_alarm" "dlq" {
   for_each            = var.dlq_names
   alarm_name          = "${var.prefix}-dlq-${each.key}"
-  alarm_description   = "Hay mensajes en la DLQ de ${each.key}: fallaron todos sus reintentos"
+  alarm_description   = "Hay mensajes en la DLQ de ${each.key}: fallaron todos sus reintentos (${lookup(local.rnf_dlq, each.key, "RNF-10")})"
   namespace           = "AWS/SQS"
   metric_name         = "ApproximateNumberOfMessagesVisible"
   dimensions          = { QueueName = each.value }
@@ -99,7 +108,7 @@ resource "aws_cloudwatch_metric_alarm" "dlq" {
 resource "aws_cloudwatch_metric_alarm" "lambda_errores" {
   for_each            = var.function_names
   alarm_name          = "${var.prefix}-lambda-${each.key}-errores"
-  alarm_description   = "La Lambda ${each.key} falló en los últimos 5 minutos"
+  alarm_description   = "La Lambda ${each.key} falló en los últimos 5 minutos (RNF-10)"
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
   dimensions          = { FunctionName = each.value }
@@ -116,7 +125,7 @@ resource "aws_cloudwatch_metric_alarm" "lambda_errores" {
 resource "aws_cloudwatch_metric_alarm" "lambda_throttles" {
   for_each            = var.function_names
   alarm_name          = "${var.prefix}-lambda-${each.key}-throttles"
-  alarm_description   = "La Lambda ${each.key} rechazó solicitudes por falta de capacidad"
+  alarm_description   = "La Lambda ${each.key} rechazó solicitudes por falta de capacidad (RNF-09 y RNF-10)"
   namespace           = "AWS/Lambda"
   metric_name         = "Throttles"
   dimensions          = { FunctionName = each.value }
@@ -306,6 +315,25 @@ resource "aws_cloudwatch_dashboard" "this" {
           annotations = { horizontal = [{ label = "Límite RNF-08", value = 900 }] }
         }
       },
+
+      # Estado de las alarmas de cada RNF, para auditar los números del documento
+      {
+        type = "alarm", x = 0, y = 46, width = 24, height = 8,
+        properties = {
+          title = "Alarmas de los RNF"
+          alarms = concat(
+            [
+              aws_cloudwatch_metric_alarm.disponibilidad.arn, aws_cloudwatch_metric_alarm.copia_fallida.arn,
+              aws_cloudwatch_metric_alarm.api_lenta.arn, aws_cloudwatch_metric_alarm.ip_bloqueada.arn,
+              aws_cloudwatch_metric_alarm.grabacion_lenta.arn, aws_cloudwatch_metric_alarm.capacidad_lambda.arn,
+              aws_cloudwatch_metric_alarm.errores_api.arn, aws_cloudwatch_metric_alarm.tiempo_real.arn,
+              aws_cloudwatch_metric_alarm.accesos_rechazados.arn, aws_cloudwatch_metric_alarm.recordatorio_perdido.arn,
+              aws_cloudwatch_metric_alarm.escrituras_atrasadas.arn, aws_cloudwatch_metric_alarm.corte.arn,
+            ],
+            [for a in aws_cloudwatch_metric_alarm.dlq : a.arn],
+          )
+        }
+      },
     ]
   })
 }
@@ -355,6 +383,46 @@ resource "aws_cloudwatch_metric_alarm" "grabacion_lenta" {
   alarm_actions       = [aws_sns_topic.alertas.arn]
 }
 
+# RNF-01: corte continuo. Avisa si la mayoría de las solicitudes falla en 3 periodos seguidos de 5 minutos
+resource "aws_cloudwatch_metric_alarm" "corte" {
+  alarm_name          = "${var.prefix}-api-corte"
+  alarm_description   = "La API falló en más de la mitad de las solicitudes durante 15 minutos seguidos (RNF-01)"
+  comparison_operator = "LessThanThreshold"
+  threshold           = 50
+  evaluation_periods  = 3
+  datapoints_to_alarm = 3
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alertas.arn]
+  ok_actions          = [aws_sns_topic.alertas.arn] # el segundo correo marca el fin del corte
+
+  metric_query {
+    id          = "disponibilidad"
+    expression  = "IF(total > 10, 100 * (1 - errores / total), 100)"
+    label       = "Disponibilidad cada 5 minutos (%)"
+    return_data = true
+  }
+  metric_query {
+    id = "total"
+    metric {
+      namespace   = "AWS/ApiGateway"
+      metric_name = "Count"
+      dimensions  = { ApiId = var.api_id }
+      period      = 300
+      stat        = "Sum"
+    }
+  }
+  metric_query {
+    id = "errores"
+    metric {
+      namespace   = "AWS/ApiGateway"
+      metric_name = "5xx"
+      dimensions  = { ApiId = var.api_id }
+      period      = 300
+      stat        = "Sum"
+    }
+  }
+}
+
 # RNF-01: disponibilidad medida de la API, hora por hora: avisa si baja de 99.5 %
 resource "aws_cloudwatch_metric_alarm" "disponibilidad" {
   alarm_name          = "${var.prefix}-api-disponibilidad"
@@ -391,4 +459,207 @@ resource "aws_cloudwatch_metric_alarm" "disponibilidad" {
       stat        = "Sum"
     }
   }
+}
+
+# ---------- Alarmas del resto de los RNF ----------
+# RNF-07, 15 y 16 no tienen métrica en AWS: se sustentan con el SLA de IVS, el dashboard y las pruebas.
+
+locals {
+  rnf_dlq = {
+    note-writes     = "RNF-05"
+    domain-events   = "RNF-10 y RNF-17"
+    push-deliveries = "RNF-11"
+    media-jobs      = "RNF-08 y RNF-10"
+  }
+}
+
+# RNF-02: la copia diaria tiene que terminar bien
+resource "aws_cloudwatch_metric_alarm" "copia_fallida" {
+  alarm_name          = "${var.prefix}-copia-fallida"
+  alarm_description   = "Falló una copia de AWS Backup (RNF-02)"
+  namespace           = "AWS/Backup"
+  metric_name         = "NumberOfBackupJobsFailed"
+  dimensions          = { BackupVaultName = "${var.prefix}-backup" }
+  statistic           = "Sum"
+  period              = 3600
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = 1
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alertas.arn]
+}
+
+# RNF-03: la API responde en menos de 2 s en el percentil 95
+resource "aws_cloudwatch_metric_alarm" "api_lenta" {
+  alarm_name          = "${var.prefix}-api-lenta"
+  alarm_description   = "El percentil 95 de la API pasó de 2 segundos durante 5 minutos (RNF-03)"
+  namespace           = "AWS/ApiGateway"
+  metric_name         = "Latency"
+  dimensions          = { ApiId = var.api_id }
+  extended_statistic  = "p95"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 2000
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alertas.arn]
+}
+
+# RNF-04: avisa cuando Aurora cambia de zona; el correo deja la hora de inicio y fin
+resource "aws_db_event_subscription" "failover" {
+  name             = "${var.prefix}-failover"
+  sns_topic        = aws_sns_topic.alertas.arn
+  source_type      = "db-cluster"
+  source_ids       = [element(split(":", var.db_cluster_arn), 6)]
+  event_categories = ["failover", "failure"]
+  depends_on       = [aws_sns_topic_policy.alertas]
+}
+
+# RDS solo puede publicar en el tema si la política lo permite
+data "aws_caller_identity" "this" {}
+
+data "aws_iam_policy_document" "alertas" {
+  # La regla por defecto de SNS (publica cualquiera de esta cuenta): RDS la exige al crear el aviso de failover
+  statement {
+    sid       = "MismaCuenta"
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.alertas.arn]
+    principals {
+      type        = "AWS"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "AWS:SourceOwner"
+      values   = [data.aws_caller_identity.this.account_id]
+    }
+  }
+  statement {
+    sid       = "Cuenta"
+    actions   = ["sns:Publish", "sns:Subscribe", "sns:GetTopicAttributes", "sns:SetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:DeleteTopic"]
+    resources = [aws_sns_topic.alertas.arn]
+    principals {
+      type        = "AWS"
+      identifiers = ["arn:aws:iam::${data.aws_caller_identity.this.account_id}:root"]
+    }
+  }
+  statement {
+    sid       = "Servicios"
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.alertas.arn]
+    principals {
+      type        = "Service"
+      identifiers = ["cloudwatch.amazonaws.com", "events.rds.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.this.account_id]
+    }
+  }
+}
+
+resource "aws_sns_topic_policy" "alertas" {
+  arn    = aws_sns_topic.alertas.arn
+  policy = data.aws_iam_policy_document.alertas.json
+}
+
+# RNF-06: el WAF bloqueó a una IP por pasar las 3 000 solicitudes en 5 minutos
+resource "aws_cloudwatch_metric_alarm" "ip_bloqueada" {
+  alarm_name          = "${var.prefix}-ip-bloqueada"
+  alarm_description   = "El WAF bloqueó a una IP que pasó el límite de 3 000 solicitudes en 5 minutos (RNF-06)"
+  namespace           = "AWS/WAFV2"
+  metric_name         = "BlockedRequests"
+  dimensions          = { WebACL = "${var.prefix}-web", Rule = "limite-por-ip" }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = 1
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alertas.arn]
+}
+
+# RNF-09: la cuenta se acerca a las 1 000 Lambdas a la vez
+resource "aws_cloudwatch_metric_alarm" "capacidad_lambda" {
+  alarm_name          = "${var.prefix}-capacidad-lambda"
+  alarm_description   = "Hay más de 800 Lambdas a la vez en la cuenta, el 80 % de la cuota (RNF-09)"
+  namespace           = "AWS/Lambda"
+  metric_name         = "ConcurrentExecutions"
+  statistic           = "Maximum"
+  period              = 60
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 800
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alertas.arn]
+}
+
+# RNF-13: errores al entregar los cambios de una nota por el WebSocket
+resource "aws_cloudwatch_metric_alarm" "tiempo_real" {
+  alarm_name          = "${var.prefix}-tiempo-real-errores"
+  alarm_description   = "El WebSocket de las notas compartidas tuvo errores en 5 minutos (RNF-13)"
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = 1
+  evaluation_periods  = 1
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alertas.arn]
+
+  metric_query {
+    id          = "total"
+    expression  = "integracion + ejecucion"
+    label       = "Errores del WebSocket"
+    return_data = true
+  }
+  metric_query {
+    id = "integracion"
+    metric {
+      namespace   = "AWS/ApiGateway"
+      metric_name = "IntegrationError"
+      dimensions  = { ApiId = var.ws_api_id }
+      period      = 300
+      stat        = "Sum"
+    }
+  }
+  metric_query {
+    id = "ejecucion"
+    metric {
+      namespace   = "AWS/ApiGateway"
+      metric_name = "ExecutionError"
+      dimensions  = { ApiId = var.ws_api_id }
+      period      = 300
+      stat        = "Sum"
+    }
+  }
+}
+
+# RNF-14: muchos accesos rechazados seguidos pueden ser un intento de entrar sin permiso
+resource "aws_cloudwatch_metric_alarm" "accesos_rechazados" {
+  alarm_name          = "${var.prefix}-accesos-rechazados"
+  alarm_description   = "La API rechazó más de 300 solicitudes (4xx) en 5 minutos (RNF-14)"
+  namespace           = "AWS/ApiGateway"
+  metric_name         = "4xx"
+  dimensions          = { ApiId = var.api_id }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 300
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alertas.arn]
+}
+
+# RNF-17: un recordatorio que agotó sus 3 reintentos (las programaciones de la cuenta están en el grupo default)
+resource "aws_cloudwatch_metric_alarm" "recordatorio_perdido" {
+  alarm_name          = "${var.prefix}-recordatorio-perdido"
+  alarm_description   = "Un recordatorio agotó sus reintentos sin entregarse (RNF-17)"
+  namespace           = "AWS/Scheduler"
+  metric_name         = "InvocationDroppedCount"
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = 1
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alertas.arn]
 }

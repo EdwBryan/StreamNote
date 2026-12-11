@@ -55,3 +55,9 @@ jobs:
         run: |
           pip install --quiet checkov==3.4.3
           checkov -d infra --framework terraform --compact --quiet
+
+      # Una regla por RNF (policies/checkov/rnf.py), con los valores de producción
+      - name: Requerimientos no funcionales
+        run: >
+          checkov -d infra/terraform/envs/aws --var-file infra/terraform/envs/aws/prod.tfvars
+          --framework terraform --compact --external-checks-dir policies/checkov --check 'CKV_SN_*'
