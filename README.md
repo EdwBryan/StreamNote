@@ -115,8 +115,8 @@ npm --prefix web run dev
 Todo se despliega desde GitHub Actions; nadie aplica Terraform a mano salvo el bootstrap.
 
 1. Bootstrap (una vez, y cuando cambian permisos): `infra/bootstrap` crea el bucket del estado, el proveedor OIDC de GitHub y un rol por ambiente con permisos mínimos. Lo aplica una persona con permisos de administrador.
-2. PR a `development`: el workflow `plan` corre los tests, Checkov, el plan de Terraform, las reglas de OPA (`policies/`) e Infracost.
-3. Merge: `deploy` aplica Terraform, corre las migraciones por la Data API y sube la web. A `development` va a dev y a `qa` va a qa sin intervención; a `main` va a prod después de la aprobación de un integrante (environment prod).
+2. PR a `development`: el workflow `plan` corre los tests, Checkov y una regla por cada RNF que se fija en el código (`policies/checkov/rnf.py`); si alguna falla, el PR no se puede aceptar. Infracost comenta el costo.
+3. Merge: `deploy` aplica Terraform después de las reglas de OPA (`policies/streamnote.rego`), corre las migraciones por la Data API y sube la web. A `development` va a dev y a `qa` va a qa sin intervención; a `main` va a prod después de la aprobación de un integrante (environment prod).
 4. Drift: cada mañana `drift` compara AWS con el código de cada ambiente con un rol de solo lectura y avisa por correo si algo cambió.
 5. Destroy: `destroy` (a mano, escribiendo "destruir") borra un ambiente para que no cobre.
 
