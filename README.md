@@ -173,6 +173,7 @@ Pruebas de carga con [k6](https://k6.io), siempre contra dev:
 | `e2e/carga.js` | Lecturas de la web, 30 usuarios (RNF-12) |
 | `e2e/carga-escritura.js` | Crear y guardar notas y recordatorios, p95 < 2 s por ruta (RNF-03) |
 | `e2e/capacidad.js` | 1 400 usuarios a la vez durante 8 minutos (RNF-09) |
+| `e2e/capacidad-escritura.js` | 1 400 usuarios creando y guardando notas, p95 < 2 s (RNF-03 y RNF-09) |
 
 Las pruebas administrativas llaman directo a API Gateway: necesitan la salida `api_url`, el token de la sesión web y el secreto de origen. La web normal usa `/api` detrás de CloudFront y no conoce ese secreto.
 

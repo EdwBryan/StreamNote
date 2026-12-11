@@ -328,7 +328,7 @@ resource "aws_cloudwatch_dashboard" "this" {
               aws_cloudwatch_metric_alarm.grabacion_lenta.arn, aws_cloudwatch_metric_alarm.capacidad_lambda.arn,
               aws_cloudwatch_metric_alarm.errores_api.arn, aws_cloudwatch_metric_alarm.tiempo_real.arn,
               aws_cloudwatch_metric_alarm.accesos_rechazados.arn, aws_cloudwatch_metric_alarm.recordatorio_perdido.arn,
-              aws_cloudwatch_metric_alarm.escrituras_atrasadas.arn,
+              aws_cloudwatch_metric_alarm.escrituras_atrasadas.arn, aws_cloudwatch_metric_alarm.corte.arn,
             ],
             [for a in aws_cloudwatch_metric_alarm.dlq : a.arn],
           )
@@ -381,6 +381,46 @@ resource "aws_cloudwatch_metric_alarm" "grabacion_lenta" {
   threshold           = 900
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alertas.arn]
+}
+
+# RNF-01: corte continuo. Avisa si la mayoría de las solicitudes falla en 3 periodos seguidos de 5 minutos
+resource "aws_cloudwatch_metric_alarm" "corte" {
+  alarm_name          = "${var.prefix}-api-corte"
+  alarm_description   = "La API falló en más de la mitad de las solicitudes durante 15 minutos seguidos (RNF-01)"
+  comparison_operator = "LessThanThreshold"
+  threshold           = 50
+  evaluation_periods  = 3
+  datapoints_to_alarm = 3
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alertas.arn]
+  ok_actions          = [aws_sns_topic.alertas.arn] # el segundo correo marca el fin del corte
+
+  metric_query {
+    id          = "disponibilidad"
+    expression  = "IF(total > 10, 100 * (1 - errores / total), 100)"
+    label       = "Disponibilidad cada 5 minutos (%)"
+    return_data = true
+  }
+  metric_query {
+    id = "total"
+    metric {
+      namespace   = "AWS/ApiGateway"
+      metric_name = "Count"
+      dimensions  = { ApiId = var.api_id }
+      period      = 300
+      stat        = "Sum"
+    }
+  }
+  metric_query {
+    id = "errores"
+    metric {
+      namespace   = "AWS/ApiGateway"
+      metric_name = "5xx"
+      dimensions  = { ApiId = var.api_id }
+      period      = 300
+      stat        = "Sum"
+    }
+  }
 }
 
 # RNF-01: disponibilidad medida de la API, hora por hora: avisa si baja de 99.5 %
