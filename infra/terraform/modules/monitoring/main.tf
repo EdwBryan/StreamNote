@@ -13,6 +13,11 @@ variable "ws_api_id" {
   type = string
 }
 
+variable "db_cluster_arn" {
+  description = "Aurora: el aviso de failover se crea después del cluster"
+  type        = string
+}
+
 variable "dlq_names" {
   description = "Nombre de cada DLQ, por cola"
   type        = map(string)
@@ -465,7 +470,7 @@ resource "aws_db_event_subscription" "failover" {
   name             = "${var.prefix}-failover"
   sns_topic        = aws_sns_topic.alertas.arn
   source_type      = "db-cluster"
-  source_ids       = ["${var.prefix}-db"]
+  source_ids       = [element(split(":", var.db_cluster_arn), 6)]
   event_categories = ["failover", "failure"]
 }
 
